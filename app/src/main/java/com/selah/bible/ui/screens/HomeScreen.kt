@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -44,10 +45,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -95,6 +98,7 @@ fun HomeScreen(
     val context = LocalContext.current
     val fontFamily = SelahThemeCatalog.rememberActiveFontFamily(settings)
     val onlyStarter = translations.size == 1 && translations.first().isBuiltIn
+    var showThemeRevertDialog by remember { mutableStateOf(false) }
 
     // Quick, battery-free flame ripple triggered ONLY when tapping Check In
     var flameRippleTrigger by remember { mutableIntStateOf(0) }
@@ -156,9 +160,9 @@ fun HomeScreen(
                     fontFamily = fontFamily
                 )
 
-                // Quick toggle between AMOLED True Black & Warm Paper
+                // Quick dark/light switch (asks for confirmation so custom color themes aren't overwritten accidentally)
                 Surface(
-                    onClick = onQuickToggleTheme,
+                    onClick = { showThemeRevertDialog = true },
                     shape = CircleShape,
                     color = palette.surface,
                     border = BorderStroke(1.dp, palette.border)
@@ -616,5 +620,33 @@ fun HomeScreen(
         }
 
         item { Spacer(Modifier.height(12.dp)) }
+    }
+
+    if (showThemeRevertDialog) {
+        val targetMode = if (palette.isDark) "Light" else "Dark"
+        AlertDialog(
+            onDismissRequest = { showThemeRevertDialog = false },
+            containerColor = palette.surface,
+            title = { Text("Switch to Default $targetMode Mode?", color = palette.textPrimary) },
+            text = {
+                Text(
+                    "Are you sure? This will revert your current color configuration back to the default $targetMode theme.",
+                    color = palette.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showThemeRevertDialog = false
+                    onQuickToggleTheme()
+                }) {
+                    Text("Revert & Switch", color = palette.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showThemeRevertDialog = false }) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            }
+        )
     }
 }

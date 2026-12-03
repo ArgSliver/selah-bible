@@ -104,4 +104,26 @@ class FontAndDetectorTest {
         assertTrue("Decoded WOFF1 must have a valid SFNT TrueType header", CustomFontManager.isValidSfntHeader(sfnt))
         assertTrue(sfnt.size >= 12 + 16 + 54)
     }
+
+    @Test
+    fun themeCatalogOrderAndColorWheelMathWork() {
+        val themes = com.selah.bible.ui.theme.SelahThemeCatalog.themes
+        assertEquals(com.selah.bible.ui.theme.SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC, themes.first().id)
+        assertTrue(themes.any { it.id == "catppuccin_mocha" })
+        assertTrue(themes.any { it.id == "catppuccin_latte" })
+        assertTrue(themes.any { it.id == "linux_nord" })
+        assertTrue(themes.any { it.id == "linux_gruvbox_dark" })
+        assertTrue(themes.any { it.id == "linux_dracula" })
+        assertTrue(themes.any { it.id == "linux_tokyo_night" })
+        assertTrue(themes.any { it.id == com.selah.bible.ui.theme.SelahThemeCatalog.THEME_ID_CUSTOM })
+
+        val accents = com.selah.bible.ui.theme.SelahThemeCatalog.accents
+        assertEquals(com.selah.bible.ui.theme.SelahThemeCatalog.ACCENT_ID_CUSTOM, accents.last().id)
+
+        // Verify HSV <-> RGB round-trip for Catppuccin Mauve (#CBA6F7)
+        val mauve = 0xFFCBA6F7.toInt()
+        val hsv = com.selah.bible.ui.components.ColorMath.rgbIntToHsv(mauve)
+        val back = com.selah.bible.ui.components.ColorMath.hsvToRgbInt(hsv[0], hsv[1], hsv[2])
+        assertEquals("#CBA6F7", com.selah.bible.ui.components.ColorMath.toHex(back))
+    }
 }

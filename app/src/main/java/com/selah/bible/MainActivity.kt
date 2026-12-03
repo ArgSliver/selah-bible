@@ -629,8 +629,12 @@ class MainActivity : ComponentActivity() {
                         onOpenImport = { currentTab = NavTab.SETTINGS },
                         onQuickToggleTheme = {
                             settingsStore.update { cur ->
-                                val nextTheme = if (palette.isDark) cur.preferredLightThemeId else cur.preferredDarkThemeId
-                                cur.copy(followSystemTheme = false, themeId = nextTheme)
+                                val nextTheme = if (palette.isDark) "warm_paper" else "amoled_black"
+                                cur.copy(
+                                    followSystemTheme = false,
+                                    themeId = nextTheme,
+                                    accentOverrideId = "default"
+                                )
                             }
                         }
                     )

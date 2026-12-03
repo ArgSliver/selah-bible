@@ -37,7 +37,32 @@ object WidgetUpdater {
         val accentColor: Int
     )
 
-    private fun resolvePalette(choice: WidgetThemeChoice): WidgetPalette = when (choice) {
+    private fun resolvePalette(context: Context, choice: WidgetThemeChoice): WidgetPalette = when (choice) {
+        WidgetThemeChoice.DYNAMIC -> {
+            val isDark = (context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val res = context.resources
+                if (isDark) {
+                    WidgetPalette(
+                        bgRes = R.drawable.widget_bg_neutral_dark,
+                        textColor = res.getColor(android.R.color.system_neutral1_100, context.theme),
+                        mutedColor = res.getColor(android.R.color.system_neutral2_300, context.theme),
+                        accentColor = res.getColor(android.R.color.system_accent1_200, context.theme)
+                    )
+                } else {
+                    WidgetPalette(
+                        bgRes = R.drawable.widget_bg_white,
+                        textColor = res.getColor(android.R.color.system_neutral1_900, context.theme),
+                        mutedColor = res.getColor(android.R.color.system_neutral2_600, context.theme),
+                        accentColor = res.getColor(android.R.color.system_accent1_600, context.theme)
+                    )
+                }
+            } else {
+                resolvePalette(context, if (isDark) WidgetThemeChoice.NEUTRAL_DARK else WidgetThemeChoice.CLEAN_WHITE)
+            }
+        }
         WidgetThemeChoice.AMOLED -> WidgetPalette(
             bgRes = R.drawable.widget_bg_amoled,
             textColor = Color.parseColor("#FFE8E3D8"),
@@ -101,7 +126,7 @@ object WidgetUpdater {
         val settings = settingsStore.current()
         val votd = VotdEngine(db, settingsStore).getTodayVotd(forceNew = forceNew)
         val streak = db.getStreakStats()
-        val palette = resolvePalette(settings.widgetTheme)
+        val palette = resolvePalette(context, settings.widgetTheme)
 
         for (appWidgetId in ids) {
             val views = RemoteViews(context.packageName, R.layout.widget_votd)
@@ -164,7 +189,7 @@ object WidgetUpdater {
         val db = BibleDatabase.getInstance(context)
         val settingsStore = resolveSettingsStore(context)
         val settings = settingsStore.current()
-        val palette = resolvePalette(settings.widgetTheme)
+        val palette = resolvePalette(context, settings.widgetTheme)
         val favorites = db.getFavorites()
 
         val activeTranslation = db.getTranslation(settings.activeTranslationId)

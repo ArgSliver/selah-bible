@@ -61,6 +61,7 @@ enum class FontChoice(val id: String, val label: String) {
 }
 
 enum class WidgetThemeChoice(val id: String, val label: String) {
+    DYNAMIC("dynamic", "Device Theme"),
     AMOLED("amoled", "AMOLED Black"),
     CLEAN_WHITE("clean_white", "Clean White"),
     NEUTRAL_DARK("neutral_dark", "Neutral Dark"),
@@ -102,6 +103,12 @@ data class UserSettings(
     val preferredLightThemeId: String = "warm_paper",
     val preferredDarkThemeId: String = "amoled_black",
     val accentOverrideId: String = "default",
+    val customAccentArgb: Int = 0xFFCBA6F7.toInt(),
+    // Separate Custom Full-Theme Palette (Color Wheel & Sliders)
+    val customBgArgb: Int = 0xFF1E1E2E.toInt(),
+    val customSurfaceArgb: Int = 0xFF28283B.toInt(),
+    val customTextArgb: Int = 0xFFCDD6F4.toInt(),
+    val customThemeAccentArgb: Int = 0xFFCBA6F7.toInt(),
     val cardStyle: CardStyleChoice = CardStyleChoice.OUTLINED,
     val showNavLabels: Boolean = true,
     // Typography & Reading
@@ -181,6 +188,11 @@ class SettingsStore(context: Context) {
             preferredLightThemeId = prefs.getString("preferred_light_theme", "warm_paper") ?: "warm_paper",
             preferredDarkThemeId = prefs.getString("preferred_dark_theme", "amoled_black") ?: "amoled_black",
             accentOverrideId = prefs.getString("accent_override", "default") ?: "default",
+            customAccentArgb = prefs.getInt("custom_accent_argb", 0xFFCBA6F7.toInt()),
+            customBgArgb = prefs.getInt("custom_bg_argb", 0xFF1E1E2E.toInt()),
+            customSurfaceArgb = prefs.getInt("custom_surface_argb", 0xFF28283B.toInt()),
+            customTextArgb = prefs.getInt("custom_text_argb", 0xFFCDD6F4.toInt()),
+            customThemeAccentArgb = prefs.getInt("custom_theme_accent_argb", 0xFFCBA6F7.toInt()),
             cardStyle = CardStyleChoice.fromId(prefs.getString("card_style", "outlined") ?: "outlined"),
             showNavLabels = prefs.getBoolean("show_nav_labels", true),
             fontChoice = FontChoice.fromId(prefs.getString("font_choice", "serif") ?: "serif"),
@@ -231,6 +243,11 @@ class SettingsStore(context: Context) {
             putString("preferred_light_theme", updated.preferredLightThemeId)
             putString("preferred_dark_theme", updated.preferredDarkThemeId)
             putString("accent_override", updated.accentOverrideId)
+            putInt("custom_accent_argb", updated.customAccentArgb)
+            putInt("custom_bg_argb", updated.customBgArgb)
+            putInt("custom_surface_argb", updated.customSurfaceArgb)
+            putInt("custom_text_argb", updated.customTextArgb)
+            putInt("custom_theme_accent_argb", updated.customThemeAccentArgb)
             putString("card_style", updated.cardStyle.id)
             putBoolean("show_nav_labels", updated.showNavLabels)
             putString("font_choice", updated.fontChoice.id)

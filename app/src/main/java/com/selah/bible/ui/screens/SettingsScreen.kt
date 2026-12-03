@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +88,7 @@ import com.selah.bible.data.WidgetThemeChoice
 import com.selah.bible.notify.ReminderScheduler
 import com.selah.bible.ui.components.SectionLabel
 import com.selah.bible.ui.components.SelahCard
+import com.selah.bible.ui.components.SelahColorWheelPicker
 import com.selah.bible.ui.theme.LocalSelahPalette
 import com.selah.bible.ui.theme.SelahThemeCatalog
 
@@ -378,8 +381,30 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Theme Gallery (10 Themes + Follow System + Accent Swatches)
+        // 2. Theme Gallery (Device Theme + Catppuccin + Linux + Classics + Custom Color Wheel)
         item {
+            val systemDark = isSystemInDarkTheme()
+            var customThemeSlot by remember { mutableStateOf("bg") }
+            val isCustomThemeSelected = if (settings.followSystemTheme && settings.themeId != SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC) {
+                settings.preferredDarkThemeId == SelahThemeCatalog.THEME_ID_CUSTOM ||
+                    settings.preferredLightThemeId == SelahThemeCatalog.THEME_ID_CUSTOM
+            } else {
+                settings.themeId == SelahThemeCatalog.THEME_ID_CUSTOM
+            }
+            val rainbowBrush = remember {
+                Brush.sweepGradient(
+                    listOf(
+                        Color(0xFFFF5555),
+                        Color(0xFFF1FA8C),
+                        Color(0xFF50FA7B),
+                        Color(0xFF8BE9FD),
+                        Color(0xFFBD93F9),
+                        Color(0xFFFF79C6),
+                        Color(0xFFFF5555)
+                    )
+                )
+            }
+
             SelahCard(modifier = Modifier.fillMaxWidth()) {
                 SectionLabel("Themes & Color Studio")
                 Spacer(Modifier.height(8.dp))
@@ -392,7 +417,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Follow System Dark/Light", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            "Auto-switches between AMOLED Black & Warm Paper",
+                            "Auto-switches your preferred dark & light themes",
                             color = palette.textSecondary,
                             fontSize = 11.sp
                         )
@@ -400,14 +425,20 @@ fun SettingsScreen(
                     Switch(
                         checked = settings.followSystemTheme,
                         onCheckedChange = { enabled ->
-                            onUpdateSettings { it.copy(followSystemTheme = enabled) }
+                            onUpdateSettings { cur ->
+                                if (enabled && cur.themeId == SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC) {
+                                    cur.copy(followSystemTheme = true, themeId = cur.preferredDarkThemeId)
+                                } else {
+                                    cur.copy(followSystemTheme = enabled)
+                                }
+                            }
                         }
                     )
                 }
 
                 Spacer(Modifier.height(10.dp))
 
-                // 2-column theme grid
+                // 2-column theme grid (Device Theme first, then Catppuccin, Linux, Selah classics, and Custom Colors)
                 val chunkedThemes = SelahThemeCatalog.themes.chunked(2)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     chunkedThemes.forEach { rowThemes ->
@@ -415,8 +446,11 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            rowThemes.forEach { t ->
-                                val isSelected = if (settings.followSystemTheme) {
+                            rowThemes.forEach { rawTheme ->
+                                val t = SelahThemeCatalog.previewPaletteFor(rawTheme, settings, context, systemDark)
+                                val isSelected = if (rawTheme.id == SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC) {
+                                    !settings.followSystemTheme && settings.themeId == SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC
+                                } else if (settings.followSystemTheme) {
                                     t.id == settings.preferredDarkThemeId || t.id == settings.preferredLightThemeId
                                 } else {
                                     t.id == settings.themeId
@@ -424,7 +458,13 @@ fun SettingsScreen(
                                 Surface(
                                     onClick = {
                                         onUpdateSettings { cur ->
-                                            if (cur.followSystemTheme) {
+                                            if (rawTheme.id == SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC) {
+                                                // Device Theme handles both dark/light + Android launcher wallpaper colors automatically
+                                                cur.copy(
+                                                    followSystemTheme = false,
+                                                    themeId = SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC
+                                                )
+                                            } else if (cur.followSystemTheme) {
                                                 if (t.isDark) cur.copy(preferredDarkThemeId = t.id)
                                                 else cur.copy(preferredLightThemeId = t.id)
                                             } else {
@@ -447,12 +487,22 @@ fun SettingsScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Box(Modifier.size(10.dp).clip(CircleShape).background(t.accent))
+                                                if (rawTheme.id == SelahThemeCatalog.THEME_ID_CUSTOM) {
+                                                    Box(Modifier.size(11.dp).clip(CircleShape).background(rainbowBrush))
+                                                } else {
+                                                    Box(Modifier.size(10.dp).clip(CircleShape).background(t.accent))
+                                                }
                                                 Box(Modifier.size(10.dp).clip(CircleShape).background(t.textPrimary))
                                             }
-                                            if (t.isOledOptimized) {
+                                            val badge = when {
+                                                rawTheme.id == SelahThemeCatalog.THEME_ID_DEVICE_DYNAMIC -> "ANDROID"
+                                                rawTheme.id == SelahThemeCatalog.THEME_ID_CUSTOM -> "WHEEL"
+                                                t.isOledOptimized -> "OLED"
+                                                else -> null
+                                            }
+                                            if (badge != null) {
                                                 Text(
-                                                    "OLED",
+                                                    badge,
                                                     color = t.accent,
                                                     fontSize = 9.sp,
                                                     fontWeight = FontWeight.Bold
@@ -476,8 +526,98 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            if (rowThemes.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
+                }
+
+                // Separate Full Custom Theme Color Wheel & Sliders Builder
+                if (isCustomThemeSelected) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Custom Theme Builder",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val slots = listOf(
+                        "bg" to "Background",
+                        "surface" to "Surface",
+                        "text" to "Text",
+                        "accent" to "Accent"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        slots.forEach { (slotId, slotLabel) ->
+                            val active = customThemeSlot == slotId
+                            val slotColor = when (slotId) {
+                                "bg" -> Color(settings.customBgArgb)
+                                "surface" -> Color(settings.customSurfaceArgb)
+                                "text" -> Color(settings.customTextArgb)
+                                else -> Color(settings.customThemeAccentArgb)
+                            }
+                            Surface(
+                                onClick = { customThemeSlot = slotId },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) palette.accent.copy(alpha = 0.16f) else palette.surfaceAlt,
+                                border = BorderStroke(1.dp, if (active) palette.accent else palette.border)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(slotColor)
+                                            .border(0.75.dp, palette.border, CircleShape)
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = slotLabel,
+                                        color = palette.textPrimary,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val activeSlotArgb = when (customThemeSlot) {
+                        "bg" -> settings.customBgArgb
+                        "surface" -> settings.customSurfaceArgb
+                        "text" -> settings.customTextArgb
+                        else -> settings.customThemeAccentArgb
+                    }
+                    val activeSlotTitle = when (customThemeSlot) {
+                        "bg" -> "Background Color"
+                        "surface" -> "Card Surface Color"
+                        "text" -> "Scripture & Text Color"
+                        else -> "Theme Accent Color"
+                    }
+                    SelahColorWheelPicker(
+                        selectedArgb = activeSlotArgb,
+                        title = activeSlotTitle,
+                        onColorChanged = { newArgb ->
+                            onUpdateSettings { cur ->
+                                when (customThemeSlot) {
+                                    "bg" -> cur.copy(customBgArgb = newArgb)
+                                    "surface" -> cur.copy(customSurfaceArgb = newArgb)
+                                    "text" -> cur.copy(customTextArgb = newArgb)
+                                    else -> cur.copy(customThemeAccentArgb = newArgb)
+                                }
+                            }
+                        }
+                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -490,7 +630,12 @@ fun SettingsScreen(
                 ) {
                     SelahThemeCatalog.accents.forEach { swatch ->
                         val selected = settings.accentOverrideId == swatch.id
-                        val displayColor = (if (palette.isDark) swatch.darkColor else swatch.lightColor) ?: palette.accent
+                        val isCustomAccent = swatch.id == SelahThemeCatalog.ACCENT_ID_CUSTOM
+                        val displayColor = when {
+                            isCustomAccent -> Color(settings.customAccentArgb)
+                            palette.isDark -> swatch.darkColor ?: palette.accent
+                            else -> swatch.lightColor ?: palette.accent
+                        }
                         Surface(
                             onClick = { onUpdateSettings { it.copy(accentOverrideId = swatch.id) } },
                             shape = RoundedCornerShape(20.dp),
@@ -501,18 +646,39 @@ fun SettingsScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(displayColor)
-                                        .border(0.5.dp, palette.border, CircleShape)
-                                )
+                                if (isCustomAccent) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clip(CircleShape)
+                                            .background(rainbowBrush)
+                                            .border(0.5.dp, palette.border, CircleShape)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(displayColor)
+                                            .border(0.5.dp, palette.border, CircleShape)
+                                    )
+                                }
                                 Spacer(Modifier.width(6.dp))
                                 Text(swatch.name, color = palette.textPrimary, fontSize = 11.sp)
                             }
                         }
                     }
+                }
+
+                if (settings.accentOverrideId == SelahThemeCatalog.ACCENT_ID_CUSTOM) {
+                    Spacer(Modifier.height(10.dp))
+                    SelahColorWheelPicker(
+                        selectedArgb = settings.customAccentArgb,
+                        title = "Custom Accent Color",
+                        onColorChanged = { newArgb ->
+                            onUpdateSettings { it.copy(accentOverrideId = SelahThemeCatalog.ACCENT_ID_CUSTOM, customAccentArgb = newArgb) }
+                        }
+                    )
                 }
 
                 Spacer(Modifier.height(14.dp))

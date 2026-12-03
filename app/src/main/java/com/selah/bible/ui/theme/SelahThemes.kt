@@ -1,9 +1,13 @@
 package com.selah.bible.ui.theme
 
 import android.app.Activity
+import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,6 +15,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -22,6 +27,7 @@ import com.selah.bible.R
 import com.selah.bible.data.CustomFontManager
 import com.selah.bible.data.FontChoice
 import com.selah.bible.data.UserSettings
+import com.selah.bible.ui.components.ColorMath
 
 data class SelahPalette(
     val id: String,
@@ -48,7 +54,225 @@ data class AccentSwatch(
 
 object SelahThemeCatalog {
 
+    const val THEME_ID_DEVICE_DYNAMIC = "device_dynamic"
+    const val THEME_ID_CUSTOM = "custom_theme"
+    const val ACCENT_ID_CUSTOM = "custom"
+
     val themes: List<SelahPalette> = listOf(
+        // #1 First Pick: Follows Android 12+ Material You / Home Launcher Color Scheme
+        SelahPalette(
+            id = THEME_ID_DEVICE_DYNAMIC,
+            name = "Device Theme",
+            subtitle = "Follows Android wallpaper & launcher",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF141218),
+            surface = Color(0xFF1D1B20),
+            surfaceAlt = Color(0xFF2B2930),
+            border = Color(0xFF3E3B46),
+            textPrimary = Color(0xFFE6E0E9),
+            textSecondary = Color(0xFFCAC4D0),
+            accent = Color(0xFFD0BCFF),
+            onAccent = Color(0xFF381E72)
+        ),
+        // Catppuccin Full Themes
+        SelahPalette(
+            id = "catppuccin_mocha",
+            name = "Catppuccin Mocha",
+            subtitle = "Soothing pastel dark • Mauve",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF1E1E2E),
+            surface = Color(0xFF181825),
+            surfaceAlt = Color(0xFF313244),
+            border = Color(0xFF45475A),
+            textPrimary = Color(0xFFCDD6F4),
+            textSecondary = Color(0xFFA6ADC8),
+            accent = Color(0xFFCBA6F7),
+            onAccent = Color(0xFF11111B)
+        ),
+        SelahPalette(
+            id = "catppuccin_macchiato",
+            name = "Catppuccin Macchiato",
+            subtitle = "Rich mid-dark pastel • Lavender",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF24273A),
+            surface = Color(0xFF1E2030),
+            surfaceAlt = Color(0xFF363A4F),
+            border = Color(0xFF494D64),
+            textPrimary = Color(0xFFCAD3F5),
+            textSecondary = Color(0xFFA5ADCB),
+            accent = Color(0xFFC6A0F6),
+            onAccent = Color(0xFF181926)
+        ),
+        SelahPalette(
+            id = "catppuccin_frappe",
+            name = "Catppuccin Frappé",
+            subtitle = "Muted cozy dark • Sapphire",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF303446),
+            surface = Color(0xFF292C3C),
+            surfaceAlt = Color(0xFF414559),
+            border = Color(0xFF51576D),
+            textPrimary = Color(0xFFC6D0F5),
+            textSecondary = Color(0xFFA5ADCE),
+            accent = Color(0xFF8CAAEE),
+            onAccent = Color(0xFF232634)
+        ),
+        SelahPalette(
+            id = "catppuccin_latte",
+            name = "Catppuccin Latte",
+            subtitle = "Warm pastel light • Mauve",
+            isDark = false,
+            isOledOptimized = false,
+            background = Color(0xFFEFF1F5),
+            surface = Color(0xFFE6E9EF),
+            surfaceAlt = Color(0xFFDCE0E8),
+            border = Color(0xFFCCD0DA),
+            textPrimary = Color(0xFF4C4F69),
+            textSecondary = Color(0xFF6C6F85),
+            accent = Color(0xFF8839EF),
+            onAccent = Color(0xFFFFFFFF)
+        ),
+        // Classic Linux Desktop & Terminal Themes
+        SelahPalette(
+            id = "linux_nord",
+            name = "Nord",
+            subtitle = "Arctic Linux palette • Frost cyan",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF2E3440),
+            surface = Color(0xFF3B4252),
+            surfaceAlt = Color(0xFF434C5E),
+            border = Color(0xFF4C566A),
+            textPrimary = Color(0xFFECEFF4),
+            textSecondary = Color(0xFFD8DEE9),
+            accent = Color(0xFF88C0D0),
+            onAccent = Color(0xFF2E3440)
+        ),
+        SelahPalette(
+            id = "linux_gruvbox_dark",
+            name = "Gruvbox Dark",
+            subtitle = "Retro warm Linux • Golden amber",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF282828),
+            surface = Color(0xFF32302F),
+            surfaceAlt = Color(0xFF3C3836),
+            border = Color(0xFF504945),
+            textPrimary = Color(0xFFEBDBB2),
+            textSecondary = Color(0xFFBDAE93),
+            accent = Color(0xFFFABD2F),
+            onAccent = Color(0xFF1D2021)
+        ),
+        SelahPalette(
+            id = "linux_gruvbox_light",
+            name = "Gruvbox Light",
+            subtitle = "Warm retro parchment • Burnt orange",
+            isDark = false,
+            isOledOptimized = false,
+            background = Color(0xFFFBF1C7),
+            surface = Color(0xFFF2E5BC),
+            surfaceAlt = Color(0xFFEBDBB2),
+            border = Color(0xFFD5C4A1),
+            textPrimary = Color(0xFF3C3836),
+            textSecondary = Color(0xFF665C54),
+            accent = Color(0xFFD65D0E),
+            onAccent = Color(0xFFFBF1C7)
+        ),
+        SelahPalette(
+            id = "linux_dracula",
+            name = "Dracula",
+            subtitle = "Classic dark Linux • Vivid purple",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF282A36),
+            surface = Color(0xFF21222C),
+            surfaceAlt = Color(0xFF343746),
+            border = Color(0xFF44475A),
+            textPrimary = Color(0xFFF8F8F2),
+            textSecondary = Color(0xFFBFBFD2),
+            accent = Color(0xFFBD93F9),
+            onAccent = Color(0xFF1E1F29)
+        ),
+        SelahPalette(
+            id = "linux_tokyo_night",
+            name = "Tokyo Night",
+            subtitle = "Clean Linux dark • Neon blue",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF1A1B26),
+            surface = Color(0xFF16161E),
+            surfaceAlt = Color(0xFF24283B),
+            border = Color(0xFF3B4261),
+            textPrimary = Color(0xFFC0CAF5),
+            textSecondary = Color(0xFF9AA5CE),
+            accent = Color(0xFF7AA2F7),
+            onAccent = Color(0xFF15161E)
+        ),
+        SelahPalette(
+            id = "linux_everforest",
+            name = "Everforest Dark",
+            subtitle = "Soft organic Linux • Moss green",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF2D353B),
+            surface = Color(0xFF272E33),
+            surfaceAlt = Color(0xFF343F44),
+            border = Color(0xFF475258),
+            textPrimary = Color(0xFFD3C6AA),
+            textSecondary = Color(0xFF9DA9A0),
+            accent = Color(0xFFA7C080),
+            onAccent = Color(0xFF232A2E)
+        ),
+        SelahPalette(
+            id = "linux_solarized_dark",
+            name = "Solarized Dark",
+            subtitle = "Classic terminal • Teal cyan",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF002B36),
+            surface = Color(0xFF073642),
+            surfaceAlt = Color(0xFF0E4351),
+            border = Color(0xFF245764),
+            textPrimary = Color(0xFFEEE8D5),
+            textSecondary = Color(0xFF93A1A1),
+            accent = Color(0xFF2AA198),
+            onAccent = Color(0xFF002B36)
+        ),
+        SelahPalette(
+            id = "linux_arch",
+            name = "Arch Blue",
+            subtitle = "Minimal Linux dark • Arch cyan",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF0F1419),
+            surface = Color(0xFF161C24),
+            surfaceAlt = Color(0xFF1F2833),
+            border = Color(0xFF2D3947),
+            textPrimary = Color(0xFFE6EDF3),
+            textSecondary = Color(0xFF94A3B8),
+            accent = Color(0xFF1793D1),
+            onAccent = Color(0xFFFFFFFF)
+        ),
+        SelahPalette(
+            id = "linux_ubuntu",
+            name = "Ubuntu Yaru",
+            subtitle = "Linux desktop dark • Yaru orange",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF1D1D1D),
+            surface = Color(0xFF262626),
+            surfaceAlt = Color(0xFF333333),
+            border = Color(0xFF444444),
+            textPrimary = Color(0xFFF7F7F7),
+            textSecondary = Color(0xFFB5B5B5),
+            accent = Color(0xFFE95420),
+            onAccent = Color(0xFFFFFFFF)
+        ),
+        // Core Selah OLED & Neutral Themes
         SelahPalette(
             id = "amoled_black",
             name = "AMOLED True Black",
@@ -258,20 +482,43 @@ object SelahThemeCatalog {
             textSecondary = Color(0xFFD6D6D6),
             accent = Color(0xFFFFE600),
             onAccent = Color(0xFF000000)
+        ),
+        // Separate Custom Full-Theme Option (Color Wheel & Sliders)
+        SelahPalette(
+            id = THEME_ID_CUSTOM,
+            name = "Custom Colors",
+            subtitle = "Color wheel & sliders • Infinite",
+            isDark = true,
+            isOledOptimized = false,
+            background = Color(0xFF1E1E2E),
+            surface = Color(0xFF28283B),
+            surfaceAlt = Color(0xFF33334C),
+            border = Color(0xFF474766),
+            textPrimary = Color(0xFFCDD6F4),
+            textSecondary = Color(0xFFA0A8C8),
+            accent = Color(0xFFCBA6F7),
+            onAccent = Color(0xFF11111B)
         )
     )
 
     val accents: List<AccentSwatch> = listOf(
         AccentSwatch("default", "Theme Default", null, null),
         AccentSwatch("monochrome", "Pure Neutral", Color(0xFFE4E4E7), Color(0xFF27272A)),
+        AccentSwatch("catppuccin_mauve", "Catppuccin Mauve", Color(0xFFCBA6F7), Color(0xFF8839EF)),
+        AccentSwatch("catppuccin_peach", "Catppuccin Peach", Color(0xFFFAB387), Color(0xFFFE640B)),
+        AccentSwatch("nord_frost", "Nord Frost", Color(0xFF88C0D0), Color(0xFF5E81AC)),
+        AccentSwatch("gruvbox_gold", "Gruvbox Gold", Color(0xFFFABD2F), Color(0xFFB57614)),
+        AccentSwatch("arch_blue", "Arch Blue", Color(0xFF1793D1), Color(0xFF0F7BB8)),
+        AccentSwatch("ubuntu_orange", "Ubuntu Orange", Color(0xFFE95420), Color(0xFFC74214)),
+        AccentSwatch("dracula_pink", "Dracula Pink", Color(0xFFFF79C6), Color(0xFFC2185B)),
+        AccentSwatch("everforest_sage", "Everforest Sage", Color(0xFFA7C080), Color(0xFF5A8245)),
         AccentSwatch("cool_slate", "Cool Slate", Color(0xFF94A3B8), Color(0xFF475569)),
         AccentSwatch("calm_teal", "Calm Teal", Color(0xFF2DD4BF), Color(0xFF0F766E)),
         AccentSwatch("warm_gold", "Warm Gold", Color(0xFFD4A853), Color(0xFF9A6B1A)),
-        AccentSwatch("amber", "Copper Amber", Color(0xFFEB9852), Color(0xFFB55A16)),
-        AccentSwatch("sage", "Olive Sage", Color(0xFF7CC892), Color(0xFF2E7D4F)),
         AccentSwatch("ocean", "Sapphire", Color(0xFF6BB5FF), Color(0xFF1E63B5)),
         AccentSwatch("crimson", "Burgundy", Color(0xFFE87A8A), Color(0xFFA12B3F)),
-        AccentSwatch("lavender", "Soft Iris", Color(0xFFB89CFF), Color(0xFF6342B8))
+        // Always kept at the VERY END of Accent Color Override options
+        AccentSwatch(ACCENT_ID_CUSTOM, "Custom", null, null)
     )
 
     val highlightKeys = listOf("gold", "sage", "sky", "rose", "lavender")
@@ -308,19 +555,101 @@ object SelahThemeCatalog {
         else -> Color.Gray
     }
 
-    fun resolvePalette(settings: UserSettings, systemDark: Boolean): SelahPalette {
-        val targetId = if (settings.followSystemTheme) {
+    fun buildDynamicPalette(context: Context?, systemDark: Boolean): SelahPalette {
+        if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val cs = if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            return SelahPalette(
+                id = THEME_ID_DEVICE_DYNAMIC,
+                name = "Device Theme",
+                subtitle = "Follows Android wallpaper & launcher",
+                isDark = systemDark,
+                isOledOptimized = false,
+                background = cs.background,
+                surface = cs.surfaceContainerLow,
+                surfaceAlt = cs.surfaceContainerHigh,
+                border = cs.outlineVariant,
+                textPrimary = cs.onBackground,
+                textSecondary = cs.onSurfaceVariant,
+                accent = cs.primary,
+                onAccent = cs.onPrimary
+            )
+        }
+        val fallback = themes.find { it.id == if (systemDark) "neutral_dark" else "clean_white" } ?: themes.first()
+        return fallback.copy(
+            id = THEME_ID_DEVICE_DYNAMIC,
+            name = "Device Theme",
+            subtitle = "Follows Android dark/light theme"
+        )
+    }
+
+    fun buildCustomPalette(settings: UserSettings): SelahPalette {
+        val bg = Color(settings.customBgArgb)
+        val surface = Color(settings.customSurfaceArgb)
+        val text = Color(settings.customTextArgb)
+        val accent = Color(settings.customThemeAccentArgb)
+        val isDark = ColorMath.relativeLuminance(settings.customBgArgb) < 0.5f
+        val surfaceAlt = lerp(surface, if (isDark) Color.White else Color.Black, 0.08f)
+        val border = lerp(surface, text, 0.22f)
+        val textSecondary = lerp(text, bg, 0.34f)
+        val onAccent = ColorMath.contrastingOnColor(settings.customThemeAccentArgb)
+        return SelahPalette(
+            id = THEME_ID_CUSTOM,
+            name = "Custom Colors",
+            subtitle = "Color wheel & sliders • Infinite",
+            isDark = isDark,
+            isOledOptimized = (settings.customBgArgb and 0xFFFFFF) == 0,
+            background = bg,
+            surface = surface,
+            surfaceAlt = surfaceAlt,
+            border = border,
+            textPrimary = text,
+            textSecondary = textSecondary,
+            accent = accent,
+            onAccent = onAccent
+        )
+    }
+
+    fun previewPaletteFor(
+        theme: SelahPalette,
+        settings: UserSettings,
+        context: Context?,
+        systemDark: Boolean
+    ): SelahPalette = when (theme.id) {
+        THEME_ID_DEVICE_DYNAMIC -> buildDynamicPalette(context, systemDark)
+        THEME_ID_CUSTOM -> buildCustomPalette(settings)
+        else -> theme
+    }
+
+    fun resolvePalette(
+        settings: UserSettings,
+        systemDark: Boolean,
+        context: Context? = null
+    ): SelahPalette {
+        val targetId = if (settings.followSystemTheme && settings.themeId != THEME_ID_DEVICE_DYNAMIC) {
             if (systemDark) settings.preferredDarkThemeId else settings.preferredLightThemeId
         } else {
             settings.themeId
         }
-        val base = themes.find { it.id == targetId } ?: themes.first()
+        val base = when (targetId) {
+            THEME_ID_DEVICE_DYNAMIC -> buildDynamicPalette(context, systemDark)
+            THEME_ID_CUSTOM -> buildCustomPalette(settings)
+            else -> themes.find { it.id == targetId } ?: themes.find { it.id == "amoled_black" } ?: themes.first()
+        }
+
+        if (settings.accentOverrideId == ACCENT_ID_CUSTOM) {
+            val customCol = Color(settings.customAccentArgb)
+            return base.copy(
+                accent = customCol,
+                onAccent = ColorMath.contrastingOnColor(settings.customAccentArgb)
+            )
+        }
+
         val override = accents.find { it.id == settings.accentOverrideId }
-        val customAccent = if (base.isDark) override?.darkColor else override?.lightColor
-        return if (customAccent != null) {
+        val overrideColor = if (base.isDark) override?.darkColor else override?.lightColor
+        return if (overrideColor != null) {
             base.copy(
-                accent = customAccent,
-                onAccent = if (base.isDark) Color(0xFF0A0A0A) else Color(0xFFFFFFFF)
+                accent = overrideColor,
+                onAccent = ColorMath.contrastingOnColor(overrideColor.toArgb())
             )
         } else {
             base
@@ -356,7 +685,9 @@ object SelahThemeCatalog {
     }
 }
 
-val LocalSelahPalette = staticCompositionLocalOf { SelahThemeCatalog.themes.first() }
+val LocalSelahPalette = staticCompositionLocalOf {
+    SelahThemeCatalog.themes.find { it.id == "amoled_black" } ?: SelahThemeCatalog.themes.first()
+}
 val LocalCardStyle = staticCompositionLocalOf { com.selah.bible.data.CardStyleChoice.OUTLINED }
 
 @Composable
@@ -365,7 +696,8 @@ fun SelahTheme(
     content: @Composable () -> Unit
 ) {
     val systemDark = isSystemInDarkTheme()
-    val palette = SelahThemeCatalog.resolvePalette(settings, systemDark)
+    val context = LocalContext.current
+    val palette = SelahThemeCatalog.resolvePalette(settings, systemDark, context)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
