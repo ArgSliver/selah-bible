@@ -82,6 +82,9 @@ object WidgetUpdater {
         )
     }
 
+    private fun resolveSettingsStore(context: Context): SettingsStore =
+        (context.applicationContext as? com.selah.bible.SelahApp)?.settingsStore ?: SettingsStore(context)
+
     fun updateAllWidgets(context: Context, forceNewVotd: Boolean = false) {
         updateVotdWidgets(context, forceNew = forceNewVotd)
         updateFavoritesWidgets(context, delta = 0)
@@ -94,7 +97,7 @@ object WidgetUpdater {
         if (ids.isEmpty()) return
 
         val db = BibleDatabase.getInstance(context)
-        val settingsStore = SettingsStore(context)
+        val settingsStore = resolveSettingsStore(context)
         val settings = settingsStore.current()
         val votd = VotdEngine(db, settingsStore).getTodayVotd(forceNew = forceNew)
         val streak = db.getStreakStats()
@@ -159,7 +162,7 @@ object WidgetUpdater {
         if (ids.isEmpty()) return
 
         val db = BibleDatabase.getInstance(context)
-        val settingsStore = SettingsStore(context)
+        val settingsStore = resolveSettingsStore(context)
         val settings = settingsStore.current()
         val palette = resolvePalette(settings.widgetTheme)
         val favorites = db.getFavorites()

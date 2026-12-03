@@ -5,7 +5,10 @@
         ZERO network permissions by design!
         Selah is 100% offline: no INTERNET, no ACCESS_NETWORK_STATE, no WAKE_LOCK,
         no background location, no telemetry.
+        POST_NOTIFICATIONS is optional (only requested if the user enables daily reminders).
     -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".SelahApp"
@@ -58,12 +61,24 @@
                 android:resource="@xml/widget_favorites_info" />
         </receiver>
 
-        <!-- Passive OS date/timezone rollover listener (zero polling, zero alarms) -->
+        <!-- Passive OS date/timezone rollover listener (zero polling, zero exact alarms) -->
         <receiver
             android:name=".widget.DateChangeReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Optional local daily reminder receiver (offline, zero network) -->
+        <receiver
+            android:name=".notify.ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.selah.bible.ACTION_DAILY_REMINDER" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>

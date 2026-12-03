@@ -89,7 +89,13 @@ data class UserSettings(
     val lastBookId: Int = 19, // Psalms
     val lastChapter: Int = 23,
     val activePlanId: String = "canonical_365",
+    val hasStartedPlan: Boolean = false,
     val planStartEpochDay: Long = LocalDate.now().toEpochDay(),
+    // Optional Daily Notifications (OFF by default, 100% offline local AlarmManager)
+    val notifyDailyVerseStreak: Boolean = false,
+    val notifyReadingChallenge: Boolean = false,
+    val reminderHour: Int = 8,
+    val reminderMinute: Int = 0,
     // Appearance & Customization
     val themeId: String = "amoled_black",
     val followSystemTheme: Boolean = false,
@@ -164,7 +170,12 @@ class SettingsStore(context: Context) {
             lastBookId = prefs.getInt("last_book_id", 19),
             lastChapter = prefs.getInt("last_chapter", 23),
             activePlanId = prefs.getString("active_plan_id", "canonical_365") ?: "canonical_365",
+            hasStartedPlan = prefs.getBoolean("plan_started", false),
             planStartEpochDay = prefs.getLong("plan_start_day", today),
+            notifyDailyVerseStreak = prefs.getBoolean("notify_daily_streak", false),
+            notifyReadingChallenge = prefs.getBoolean("notify_challenge", false),
+            reminderHour = prefs.getInt("reminder_hour", 8).coerceIn(0, 23),
+            reminderMinute = prefs.getInt("reminder_minute", 0).coerceIn(0, 59),
             themeId = prefs.getString("theme_id", "amoled_black") ?: "amoled_black",
             followSystemTheme = prefs.getBoolean("follow_system_theme", false),
             preferredLightThemeId = prefs.getString("preferred_light_theme", "warm_paper") ?: "warm_paper",
@@ -209,7 +220,12 @@ class SettingsStore(context: Context) {
             putInt("last_book_id", updated.lastBookId)
             putInt("last_chapter", updated.lastChapter)
             putString("active_plan_id", updated.activePlanId)
+            putBoolean("plan_started", updated.hasStartedPlan)
             putLong("plan_start_day", updated.planStartEpochDay)
+            putBoolean("notify_daily_streak", updated.notifyDailyVerseStreak)
+            putBoolean("notify_challenge", updated.notifyReadingChallenge)
+            putInt("reminder_hour", updated.reminderHour)
+            putInt("reminder_minute", updated.reminderMinute)
             putString("theme_id", updated.themeId)
             putBoolean("follow_system_theme", updated.followSystemTheme)
             putString("preferred_light_theme", updated.preferredLightThemeId)

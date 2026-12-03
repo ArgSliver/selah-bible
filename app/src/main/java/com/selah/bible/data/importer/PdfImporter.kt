@@ -46,10 +46,11 @@ object PdfImporter {
 
                 val totalPages = document.numberOfPages.coerceAtLeast(1)
 
-                // Sample initial pages in both content-stream order (better for 2-column Bibles)
-                // and visual-position order, then pick whichever yields cleaner, fuller scripture.
-                val sampleEnd = minOf(totalPages, 25)
-                val useSortByPosition = chooseSortByPosition(document, sampleEnd)
+                // Sample 20 pages starting ~20% into the PDF (past front-matter/TOC) in both
+                // content-stream order and visual-position order, then pick whichever yields more verses.
+                val sampleStart = if (totalPages > 40) (totalPages / 5).coerceAtLeast(1) else 1
+                val sampleEnd = minOf(totalPages, sampleStart + 19)
+                val useSortByPosition = chooseSortByPosition(document, sampleStart, sampleEnd)
 
                 val parser = BibleTextParser(placeholderId)
                 val stripper = PDFTextStripper().apply {
@@ -93,14 +94,14 @@ object PdfImporter {
         }
     }
 
-    private fun chooseSortByPosition(document: PDDocument, sampleEnd: Int): Boolean {
+    private fun chooseSortByPosition(document: PDDocument, sampleStart: Int, sampleEnd: Int): Boolean {
         return try {
             val streamParser = BibleTextParser("sample")
             val streamStripper = PDFTextStripper().apply { sortByPosition = false }
             val posParser = BibleTextParser("sample")
             val posStripper = PDFTextStripper().apply { sortByPosition = true }
 
-            for (page in 1..sampleEnd) {
+            for (page in sampleStart..sampleEnd) {
                 streamStripper.startPage = page
                 streamStripper.endPage = page
                 streamParser.feedText(streamStripper.getText(document))

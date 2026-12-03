@@ -1,8 +1,10 @@
 package com.selah.bible
 
+import android.Manifest
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.WindowManager
@@ -50,6 +52,7 @@ import com.selah.bible.data.importer.BibleTextParser
 import com.selah.bible.data.importer.EpubImporter
 import com.selah.bible.data.importer.PdfImporter
 import com.selah.bible.data.importer.SqliteImporter
+import com.selah.bible.notify.ReminderScheduler
 import com.selah.bible.ui.screens.HomeScreen
 import com.selah.bible.ui.screens.PlansScreen
 import com.selah.bible.ui.screens.ReaderScreen
@@ -88,6 +91,33 @@ class MainActivity : ComponentActivity() {
     private var importProgress by mutableStateOf<ImportProgress?>(null)
     private var importStatusMessage by mutableStateOf<String?>(null)
     private var pendingMergeTarget: Translation? = null
+    private var pendingNotifToggle: String? = null
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val target = pendingNotifToggle
+            pendingNotifToggle = null
+            if (granted && target != null) {
+                if (target == "daily") {
+                    settingsStore.update { it.copy(notifyDailyVerseStreak = true) }
+                } else if (target == "challenge") {
+                    settingsStore.update { it.copy(notifyReadingChallenge = true) }
+                }
+                ReminderScheduler.syncSchedule(this)
+                val s = settingsStore.current()
+                Toast.makeText(
+                    this,
+                    "Daily reminder set for ${ReminderScheduler.formatTime(s.reminderHour, s.reminderMinute)}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else if (!granted && target != null) {
+                Toast.makeText(
+                    this,
+                    "Enable notification permission in Android Settings to use reminders.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
 
     private val multiFilePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = pendingMergeTarget
@@ -181,11 +211,16 @@ class MainActivity : ComponentActivity() {
         votdEngine = VotdEngine(db, settingsStore)
 
         val initial = settingsStore.current()
+        // Seamless migration: preserve active challenge ONLY if the user already completed chapters in it
+        if (!initial.hasStartedPlan && db.getCompletedChaptersForPlan(initial.activePlanId).isNotEmpty()) {
+            settingsStore.update { it.copy(hasStartedPlan = true) }
+        }
         readerBookId = initial.lastBookId
         readerChapter = initial.lastChapter
 
         handleWidgetIntent(intent)
         importBundledAssetBiblesIfAny()
+        ReminderScheduler.syncSchedule(this)
 
         setContent {
             val settings by settingsStore.state.collectAsState()
@@ -204,6 +239,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Two-way sync between in-app VOTD/streak and home screen widgets
+        refreshTick++
+        WidgetUpdater.updateAllWidgets(this, forceNewVotd = false)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleWidgetIntent(intent)
@@ -211,6 +253,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleWidgetIntent(intent: Intent?) {
         if (intent == null) return
+        when (intent.getStringExtra(ReminderScheduler.EXTRA_OPEN_TAB)) {
+            "plans" -> {
+                currentTab = NavTab.PLANS
+                return
+            }
+            "home" -> {
+                currentTab = NavTab.HOME
+                return
+            }
+        }
         val b = intent.getIntExtra(WidgetUpdater.EXTRA_BOOK_ID, -1)
         val c = intent.getIntExtra(WidgetUpdater.EXTRA_CHAPTER, -1)
         val v = intent.getIntExtra(WidgetUpdater.EXTRA_VERSE, -1)
@@ -220,6 +272,37 @@ class MainActivity : ComponentActivity() {
             readerFocusVerse = if (v >= 1) v else null
             currentTab = NavTab.READER
         }
+    }
+
+    private fun handleToggleNotification(target: String, enabled: Boolean) {
+        if (!enabled) {
+            if (target == "daily") {
+                settingsStore.update { it.copy(notifyDailyVerseStreak = false) }
+            } else {
+                settingsStore.update { it.copy(notifyReadingChallenge = false) }
+            }
+            ReminderScheduler.syncSchedule(this)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !ReminderScheduler.hasNotificationPermission(this)
+        ) {
+            pendingNotifToggle = target
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        if (target == "daily") {
+            settingsStore.update { it.copy(notifyDailyVerseStreak = true) }
+        } else {
+            settingsStore.update { it.copy(notifyReadingChallenge = true) }
+        }
+        ReminderScheduler.syncSchedule(this)
+        val s = settingsStore.current()
+        Toast.makeText(
+            this,
+            "Daily reminder set for ${ReminderScheduler.formatTime(s.reminderHour, s.reminderMinute)}",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     /**
@@ -449,7 +532,16 @@ class MainActivity : ComponentActivity() {
         val isVotdFav = db.isFavorite(votd.bookId, votd.chapter, votd.startVerse)
         val streak = db.getStreakStats()
         val activePlan = ReadingPlanCatalog.getById(settings.activePlanId)
-        val completedPlanKeys = db.getCompletedChaptersForPlan(activePlan.id)
+        val completedPlanKeys = if (settings.hasStartedPlan) {
+            db.getCompletedChaptersForPlan(activePlan.id)
+        } else {
+            emptySet()
+        }
+
+        // Always keep the Home Screen VOTD widget locked in sync with the in-app VOTD
+        LaunchedEffect(votd.epochDay, votd.bookId, votd.chapter, votd.startVerse, settings.activeTranslationId) {
+            WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
+        }
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -566,7 +658,7 @@ class MainActivity : ComponentActivity() {
                             availableChaptersForBook = { b -> db.getAvailableChaptersForBook(settings.activeTranslationId, b) },
                             translations = translations,
                             settings = settings,
-                            isChapterCompletedInPlan = chKey in completedPlanKeys,
+                            isChapterCompletedInPlan = settings.hasStartedPlan && chKey in completedPlanKeys,
                             onNavigateChapter = { b, c ->
                                 readerBookId = b
                                 readerChapter = c
@@ -595,7 +687,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onMarkChapterRead = { b, c ->
                                 db.recordReadingActivity(1)
-                                db.setPlanChapterCompleted(activePlan.id, "$b:$c", true)
+                                if (settings.hasStartedPlan) {
+                                    db.setPlanChapterCompleted(activePlan.id, "$b:$c", true)
+                                }
                                 refreshTick++
                                 WidgetUpdater.updateVotdWidgets(this@MainActivity)
                             },
@@ -608,8 +702,30 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         activePlan = activePlan,
                         completedKeys = completedPlanKeys,
+                        onStartPlan = { planId ->
+                            settingsStore.update {
+                                it.copy(
+                                    activePlanId = planId,
+                                    hasStartedPlan = true,
+                                    planStartEpochDay = LocalDate.now().toEpochDay()
+                                )
+                            }
+                            ReminderScheduler.syncSchedule(this@MainActivity)
+                            refreshTick++
+                        },
+                        onStopPlan = {
+                            settingsStore.update {
+                                it.copy(
+                                    hasStartedPlan = false,
+                                    notifyReadingChallenge = false
+                                )
+                            }
+                            ReminderScheduler.syncSchedule(this@MainActivity)
+                            refreshTick++
+                        },
                         onSelectPlan = { planId ->
                             settingsStore.update { it.copy(activePlanId = planId) }
+                            ReminderScheduler.syncSchedule(this@MainActivity)
                             refreshTick++
                         },
                         onToggleChapterDone = { planId, chKey, completed ->
@@ -619,7 +735,13 @@ class MainActivity : ComponentActivity() {
                         },
                         onResetPlan = { planId ->
                             db.resetPlan(planId)
-                            settingsStore.update { it.copy(planStartEpochDay = LocalDate.now().toEpochDay()) }
+                            settingsStore.update {
+                                it.copy(
+                                    hasStartedPlan = true,
+                                    planStartEpochDay = LocalDate.now().toEpochDay()
+                                )
+                            }
+                            ReminderScheduler.syncSchedule(this@MainActivity)
                             refreshTick++
                         },
                         onOpenChapter = { b, c ->
@@ -708,6 +830,12 @@ class MainActivity : ComponentActivity() {
                             refreshTick++
                         },
                         onUpdateSettings = { transform -> settingsStore.update(transform) },
+                        onToggleDailyStreakNotif = { enabled -> handleToggleNotification("daily", enabled) },
+                        onToggleChallengeNotif = { enabled -> handleToggleNotification("challenge", enabled) },
+                        onUpdateReminderTime = { h, m ->
+                            settingsStore.update { it.copy(reminderHour = h, reminderMinute = m) }
+                            ReminderScheduler.syncSchedule(this@MainActivity)
+                        },
                         onRefreshWidgets = {
                             WidgetUpdater.updateAllWidgets(this@MainActivity)
                             Toast.makeText(this@MainActivity, "Home screen widgets synced!", Toast.LENGTH_SHORT).show()

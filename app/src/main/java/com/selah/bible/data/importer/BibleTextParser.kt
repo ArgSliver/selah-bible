@@ -39,8 +39,16 @@ class BibleTextParser(private val translationId: String) {
 
     companion object {
         private val explicitRefRegex = Regex(
-            "^([1-3]?\\s?[A-Za-z][A-Za-z .]{1,28}?)\\s+(\\d{1,3}):(\\d{1,3})(?:[-–—]\\d{1,3})?\\s+(.+)$"
+            "^([1-3]?\\s?[A-Za-z][A-Za-z .]{1,28}?)(?:\\s+|(?<=\\.))(\\d{1,3}):(\\d{1,3})(?:[-–—]\\d{1,3})?\\s+(.+)$"
         )
+        private val explicitRefStandaloneRegex = Regex(
+            "^([1-3]?\\s?[A-Za-z][A-Za-z .]{1,28}?)(?:\\s+|(?<=\\.))(\\d{1,3}):(\\d{1,3})(?:[-–—]\\d{1,3})?$"
+        )
+        // Matches inline "Ja. 1:1", "1 Ki. 12:1", "2 Ch. 16:1", "Ja.1:1" (never preceded by '(' or followed by ';' or ')')
+        private val inlineExplicitRefRegex = Regex(
+            "(?<=^|\\s)([1-3]\\s?[A-Za-z]{1,15}\\.?|[A-Za-z]{2,15}\\.?)(?:\\s+|(?<=\\.))(\\d{1,3}):(\\d{1,3})(?:[-–—]\\d{1,3})?(?=\\s|$)"
+        )
+        private val inlineCrossRefLeadInRegex = Regex("(?:\\(|see|cf\\.?|compare|also)\\s*$", RegexOption.IGNORE_CASE)
         private val chapterHeadingRegex = Regex(
             "^(?:chapter|ch\\.?|psalm|ps\\.?)\\s+([0-9]{1,3}|[IVXLC]{1,8})(?:\\s*[:\\-–—.].*|\\s+[A-Z].*)?$",
             RegexOption.IGNORE_CASE
@@ -158,6 +166,138 @@ class BibleTextParser(private val translationId: String) {
         expectingImplicitVerseOne = false
     }
 
+    private data class ExplicitRefHit(
+        val start: Int,
+        val endExclusive: Int,
+        val book: BibleBook,
+        val chapter: Int,
+        val verse: Int
+    )
+
+    private fun tryProcessExplicitRefs(line: String): Boolean {
+        // 1a. Collect valid inline "Book. Ch:V" hits (e.g. "Ja. 1:1 ... Ja. 1:2 ... Ja. 1:3 ...")
+        val rawHits = inlineExplicitRefRegex.findAll(line).toList()
+        val validHits = ArrayList<ExplicitRefHit>(rawHits.size)
+        for (m in rawHits) {
+            val rawBook = m.groupValues[1].trim()
+            val book = BibleCanon.findByName(rawBook) ?: continue
+            val ch = m.groupValues[2].toIntOrNull() ?: continue
+            val v = m.groupValues[3].toIntOrNull() ?: continue
+            if (ch !in 1..book.chapters || v !in 1..176) continue
+
+            // Ignore inline cross-reference callouts like "(Ps 32:10)" or "see Gen 1:1"
+            if (m.range.first > 0) {
+                val leadIn = line.substring((m.range.first - 14).coerceAtLeast(0), m.range.first)
+                if (inlineCrossRefLeadInRegex.containsMatchIn(leadIn)) continue
+            }
+
+            // Require mid-line matches (not at index 0) to either belong to the active/next book
+            // or follow an already-detected explicit ref on the same line/previous line.
+            if (m.range.first > 0 && validHits.isEmpty()) {
+                val cur = currentBook
+                val matchesBookContext = cur != null && (book.id == cur.id || book.id == cur.id + 1)
+                if (!matchesBookContext && !lastLineWasExplicitRef) continue
+            }
+
+            validHits.add(ExplicitRefHit(m.range.first, m.range.last + 1, book, ch, v))
+        }
+
+        if (validHits.isNotEmpty()) {
+            // Append any trailing words before the first mid-line ref to the currently active verse
+            val leadText = line.substring(0, validHits.first().start).trim()
+            if (leadText.isNotEmpty() && currentChapter > 0 && currentVerse > 0 &&
+                !isStudyNoteOrCrossRef(leadText, allowSingleWordAbbrev = false)
+            ) {
+                appendToCurrent(leadText)
+            }
+
+            var handledAny = false
+            for (i in validHits.indices) {
+                val hit = validHits[i]
+                val segEnd = if (i + 1 < validHits.size) validHits[i + 1].start else line.length
+                val body = line.substring(hit.endExclusive, segEnd).trim()
+
+                val cur = currentBook
+                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
+                    !handledAny && hit.book.id != cur.id && hit.book.id != cur.id + 1
+                if (isStrayIntroQuote) continue
+
+                if (body.isNotEmpty() && isStudyNoteOrCrossRef(body, allowSingleWordAbbrev = true)) {
+                    exitVerseForStudyNote()
+                    handledAny = true
+                    continue
+                }
+
+                flushCurrentVerse()
+                if (hit.book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
+                currentBook = hit.book
+                currentChapter = hit.chapter
+                currentVerse = hit.verse
+                expectingImplicitVerseOne = false
+                lastLineWasExplicitRef = true
+                tentativeChapterFrom = 0
+                tentativeVerseFrom = 0
+                if (body.isNotEmpty()) {
+                    feedVerseSegments(body)
+                }
+                handledAny = true
+            }
+            return handledAny || validHits.first().start == 0
+        }
+
+        // 1b. Multi-word book name at start of line (e.g. "Song of Solomon 1:1 ...")
+        explicitRefRegex.matchEntire(line)?.let { m ->
+            val book = BibleCanon.findByName(m.groupValues[1])
+            val ch = m.groupValues[2].toIntOrNull()
+            val v = m.groupValues[3].toIntOrNull()
+            val body = m.groupValues[4].trim()
+            if (book != null && ch != null && v != null && ch in 1..book.chapters && v in 1..176) {
+                val cur = currentBook
+                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
+                    book.id != cur.id && book.id != cur.id + 1
+                if (!isStrayIntroQuote && !isStudyNoteOrCrossRef(body, allowSingleWordAbbrev = true)) {
+                    flushCurrentVerse()
+                    if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
+                    currentBook = book
+                    currentChapter = ch
+                    currentVerse = v
+                    expectingImplicitVerseOne = false
+                    lastLineWasExplicitRef = true
+                    tentativeChapterFrom = 0
+                    tentativeVerseFrom = 0
+                    feedVerseSegments(body)
+                }
+                return true
+            }
+        }
+
+        // 1c. Standalone "Book. Ch:V" on its own line (text starts on next line)
+        explicitRefStandaloneRegex.matchEntire(line)?.let { m ->
+            val book = BibleCanon.findByName(m.groupValues[1])
+            val ch = m.groupValues[2].toIntOrNull()
+            val v = m.groupValues[3].toIntOrNull()
+            if (book != null && ch != null && v != null && ch in 1..book.chapters && v in 1..176) {
+                val cur = currentBook
+                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
+                    book.id != cur.id && book.id != cur.id + 1
+                if (!isStrayIntroQuote) {
+                    flushCurrentVerse()
+                    if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
+                    currentBook = book
+                    currentChapter = ch
+                    currentVerse = v
+                    expectingImplicitVerseOne = false
+                    lastLineWasExplicitRef = true
+                    tentativeChapterFrom = 0
+                    tentativeVerseFrom = 0
+                }
+                return true
+            }
+        }
+
+        return false
+    }
+
     private fun processLine(rawLine: String) {
         if (rawLine.isEmpty()) return
 
@@ -187,30 +327,10 @@ class BibleTextParser(private val translationId: String) {
             return
         }
 
-        // 1. Explicit "Book Chapter:Verse text" line (e.g. "Genesis 1:1 In the beginning...")
-        explicitRefRegex.matchEntire(line)?.let { m ->
-            val book = BibleCanon.findByName(m.groupValues[1])
-            val ch = m.groupValues[2].toIntOrNull()
-            val v = m.groupValues[3].toIntOrNull()
-            val body = m.groupValues[4].trim()
-            if (book != null && ch != null && v != null && ch in 1..book.chapters && v in 1..176) {
-                val cur = currentBook
-                // Guard ONLY against isolated cross-ref quotes inside a Study Bible intro (currentChapter == 0)
-                // quoting a completely different book before Chapter 1 has started!
-                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
-                    book.id != cur.id && book.id != cur.id + 1
-                if (!isStrayIntroQuote && !isStudyNoteOrCrossRef(body)) {
-                    flushCurrentVerse()
-                    if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
-                    currentBook = book
-                    currentChapter = ch
-                    currentVerse = v
-                    expectingImplicitVerseOne = false
-                    lastLineWasExplicitRef = true
-                    feedVerseSegments(body)
-                }
-                return
-            }
+        // 1. Explicit "Book Chapter:Verse text" line — handles BOTH single-verse lines ("Genesis 1:1 ...")
+        //    and multi-verse inline abbreviated lines ("Ja. 1:1 ... Ja. 1:2 ... Ja. 1:3 ...").
+        if (tryProcessExplicitRefs(line)) {
+            return
         }
 
         // 2. Book heading line (up to 115 chars; also handles HTML headings with subtitles like "Ruth: A Story...")

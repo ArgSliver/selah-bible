@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Widgets
@@ -75,12 +76,14 @@ import com.selah.bible.data.FontChoice
 import com.selah.bible.data.ImportProgress
 import com.selah.bible.data.MarginPreset
 import com.selah.bible.data.ReadingLayoutMode
+import com.selah.bible.data.ReadingPlanCatalog
 import com.selah.bible.data.TextAlignmentChoice
 import com.selah.bible.data.Translation
 import com.selah.bible.data.UserSettings
 import com.selah.bible.data.VerseNumberStyle
 import com.selah.bible.data.WidgetFontSize
 import com.selah.bible.data.WidgetThemeChoice
+import com.selah.bible.notify.ReminderScheduler
 import com.selah.bible.ui.components.SectionLabel
 import com.selah.bible.ui.components.SelahCard
 import com.selah.bible.ui.theme.LocalSelahPalette
@@ -106,6 +109,9 @@ fun SettingsScreen(
     onPickCustomFont: () -> Unit,
     onDeleteCustomFont: (String) -> Unit,
     onUpdateSettings: ((UserSettings) -> UserSettings) -> Unit,
+    onToggleDailyStreakNotif: (Boolean) -> Unit,
+    onToggleChallengeNotif: (Boolean) -> Unit,
+    onUpdateReminderTime: (hour: Int, minute: Int) -> Unit,
     onRefreshWidgets: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit
@@ -862,7 +868,120 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Lightweight Home Screen Widgets Studio
+        // 4. Optional Daily Notifications (100% Offline, Battery-Friendly)
+        item {
+            val activePlanTitle = ReadingPlanCatalog.getById(settings.activePlanId).title
+            val anyNotifOn = settings.notifyDailyVerseStreak || (settings.notifyReadingChallenge && settings.hasStartedPlan)
+            SelahCard(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.NotificationsNone, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    SectionLabel("Daily Reminders (Optional)")
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "100% offline local reminders — off by default, zero background polling.",
+                    color = palette.textSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(6.dp))
+
+                SettingToggleRow(
+                    title = "Daily Verse & Streak",
+                    subtitle = "Remind me with today's verse to keep my streak going",
+                    checked = settings.notifyDailyVerseStreak
+                ) { checked ->
+                    onToggleDailyStreakNotif(checked)
+                }
+
+                if (settings.hasStartedPlan) {
+                    SettingToggleRow(
+                        title = "Reading Challenge",
+                        subtitle = "Remind me of today's chapters in $activePlanTitle",
+                        checked = settings.notifyReadingChallenge
+                    ) { checked ->
+                        onToggleChallengeNotif(checked)
+                    }
+                } else {
+                    Text(
+                        text = "Reading Challenge reminders unlock automatically if you start a challenge in the Plans tab.",
+                        color = palette.textSecondary.copy(alpha = 0.8f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                    )
+                }
+
+                if (anyNotifOn) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("Reminder Time", color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = ReminderScheduler.formatTime(settings.reminderHour, settings.reminderMinute),
+                                color = palette.accent,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                onClick = {
+                                    val total = ((settings.reminderHour * 60 + settings.reminderMinute - 15) + 1440) % 1440
+                                    onUpdateReminderTime(total / 60, total % 60)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = palette.surfaceAlt,
+                                border = BorderStroke(1.dp, palette.border)
+                            ) {
+                                Text("-15m", color = palette.textPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                            Surface(
+                                onClick = {
+                                    val total = (settings.reminderHour * 60 + settings.reminderMinute + 15) % 1440
+                                    onUpdateReminderTime(total / 60, total % 60)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = palette.surfaceAlt,
+                                border = BorderStroke(1.dp, palette.border)
+                            ) {
+                                Text("+15m", color = palette.textPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    val presets = listOf(7 to 0, 8 to 0, 12 to 0, 18 to 0, 20 to 0, 21 to 0)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        presets.forEach { (h, m) ->
+                            val selected = settings.reminderHour == h && settings.reminderMinute == m
+                            Surface(
+                                onClick = { onUpdateReminderTime(h, m) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) palette.accent else palette.surfaceAlt,
+                                border = BorderStroke(1.dp, if (selected) palette.accent else palette.border)
+                            ) {
+                                Text(
+                                    text = ReminderScheduler.formatTime(h, m),
+                                    color = if (selected) palette.onAccent else palette.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Lightweight Home Screen Widgets Studio
         item {
             SelahCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

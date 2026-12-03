@@ -188,7 +188,7 @@ class VotdEngine(
 ) {
     private val random = SecureRandom()
 
-    fun getTodayVotd(forceNew: Boolean = false): VotdPassage {
+    fun getTodayVotd(forceNew: Boolean = false): VotdPassage = synchronized(VotdEngine::class.java) {
         val todayEpoch = LocalDate.now().toEpochDay()
         val translationId = settings.activeTranslationId()
         val translation = db.getTranslation(translationId)
@@ -207,7 +207,7 @@ class VotdEngine(
                     existing.endVerse
                 )
                 if (renderedText.isNotBlank()) {
-                    return VotdPassage(
+                    return@synchronized VotdPassage(
                         epochDay = todayEpoch,
                         bookId = existing.bookId,
                         chapter = existing.chapter,
@@ -237,7 +237,7 @@ class VotdEngine(
                 db.clearOldVotdHistoryExceptToday(todayEpoch)
             }
             db.saveVotdForDay(todayEpoch, loc)
-            return VotdPassage(
+            return@synchronized VotdPassage(
                 epochDay = todayEpoch,
                 bookId = loc.bookId,
                 chapter = loc.chapter,
@@ -248,7 +248,7 @@ class VotdEngine(
             )
         }
 
-        return VotdPassage(
+        return@synchronized VotdPassage(
             epochDay = todayEpoch,
             bookId = 19,
             chapter = 46,

@@ -22,9 +22,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,13 +59,19 @@ fun PlansScreen(
     settings: UserSettings,
     activePlan: ReadingPlan,
     completedKeys: Set<String>,
+    onStartPlan: (String) -> Unit,
+    onStopPlan: () -> Unit,
     onSelectPlan: (String) -> Unit,
     onToggleChapterDone: (planId: String, chapterKey: String, completed: Boolean) -> Unit,
     onResetPlan: (String) -> Unit,
     onOpenChapter: (bookId: Int, chapter: Int) -> Unit
 ) {
     val palette = LocalSelahPalette.current
-    var showResetConfirm by remember { mutableStateOf(false) }
+    var showManageDialog by remember { mutableStateOf(false) }
+    var previewPlanId by remember(settings.activePlanId) { mutableStateOf(settings.activePlanId) }
+
+    val isStarted = settings.hasStartedPlan
+    val displayPlan = if (isStarted) activePlan else ReadingPlanCatalog.getById(previewPlanId)
 
     val todayNumber = ((LocalDate.now().toEpochDay() - settings.planStartEpochDay).toInt() + 1)
         .coerceIn(1, activePlan.totalDays)
@@ -74,12 +83,15 @@ fun PlansScreen(
     } else 0
 
     val listState = rememberLazyListState()
-    LaunchedEffect(activePlan.id) {
-        // Scroll straight to the first incomplete day (or today)
-        val firstIncompleteIdx = activePlan.days.indexOfFirst { d ->
-            d.assignments.any { it.key() !in completedKeys }
-        }.takeIf { it >= 0 } ?: (todayNumber - 1)
-        listState.scrollToItem((firstIncompleteIdx + 2).coerceAtLeast(0))
+    LaunchedEffect(activePlan.id, isStarted) {
+        if (isStarted) {
+            val firstIncompleteIdx = activePlan.days.indexOfFirst { d ->
+                d.assignments.any { it.key() !in completedKeys }
+            }.takeIf { it >= 0 } ?: (todayNumber - 1)
+            listState.scrollToItem((firstIncompleteIdx + 2).coerceAtLeast(0))
+        } else {
+            listState.scrollToItem(0)
+        }
     }
 
     LazyColumn(
@@ -96,7 +108,7 @@ fun PlansScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Reading Challenges",
                         color = palette.textPrimary,
@@ -104,17 +116,23 @@ fun PlansScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "100% offline • Progress counts toward your streak",
+                        text = if (isStarted) {
+                            "100% offline • Progress counts toward your streak"
+                        } else {
+                            "Choose a plan and start whenever you're ready"
+                        },
                         color = palette.textSecondary,
                         fontSize = 12.sp
                     )
                 }
-                IconButton(onClick = { showResetConfirm = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.RestartAlt,
-                        contentDescription = "Reset Challenge",
-                        tint = palette.textSecondary
-                    )
+                if (isStarted) {
+                    IconButton(onClick = { showManageDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.RestartAlt,
+                            contentDescription = "Manage Challenge",
+                            tint = palette.textSecondary
+                        )
+                    }
                 }
             }
         }
@@ -123,9 +141,15 @@ fun PlansScreen(
         item(key = "plan_selector") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ReadingPlanCatalog.plans, key = { it.id }) { plan ->
-                    val selected = plan.id == activePlan.id
+                    val selected = plan.id == displayPlan.id
                     Surface(
-                        onClick = { onSelectPlan(plan.id) },
+                        onClick = {
+                            if (isStarted) {
+                                onSelectPlan(plan.id)
+                            } else {
+                                previewPlanId = plan.id
+                            }
+                        },
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) palette.accent else palette.surface,
                         border = BorderStroke(1.dp, if (selected) palette.accent else palette.border)
@@ -148,147 +172,230 @@ fun PlansScreen(
             }
         }
 
-        // Summary Card
-        item(key = "summary") {
-            SelahCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SectionLabel(activePlan.title)
+        if (!isStarted) {
+            // Clean & simple Start Challenge card (no auto-start!)
+            item(key = "start_preview") {
+                val day1 = displayPlan.days.firstOrNull()
+                SelahCard(modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel("Ready When You Are")
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "$pct%",
-                        color = palette.accent,
-                        fontSize = 16.sp,
+                        text = displayPlan.title,
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
                     )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(activePlan.subtitle, color = palette.textSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = {
-                        if (activePlan.totalChapters > 0) {
-                            completedKeys.size.toFloat() / activePlan.totalChapters
-                        } else 0f
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = palette.accent,
-                    trackColor = palette.surfaceAlt
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "${completedKeys.size} / ${activePlan.totalChapters} chapters",
+                        text = displayPlan.subtitle,
                         color = palette.textSecondary,
-                        fontSize = 12.sp
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
                     )
-                    Text(
-                        text = "$completedDays / ${activePlan.totalDays} days complete",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp
-                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.surfaceAlt
+                        ) {
+                            Text(
+                                text = "${displayPlan.totalDays} days",
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.surfaceAlt
+                        ) {
+                            Text(
+                                text = "${displayPlan.totalChapters} chapters",
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    if (day1 != null) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "Day 1 begins with: ${day1.assignments.joinToString(", ") { it.fullLabel() }}",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = { onStartPlan(displayPlan.id) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Start Challenge", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-        }
-
-        // Day-by-Day Cards
-        items(activePlan.days, key = { "${activePlan.id}_day_${it.dayNumber}" }) { day ->
-            val allDone = day.assignments.isNotEmpty() && day.assignments.all { it.key() in completedKeys }
-            val isToday = day.dayNumber == todayNumber
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = palette.surface,
-                border = BorderStroke(
-                    width = if (isToday) 1.5.dp else 1.dp,
-                    color = when {
-                        isToday -> palette.accent
-                        allDone -> palette.accent.copy(alpha = 0.35f)
-                        else -> palette.border
-                    }
-                )
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+        } else {
+            // Summary Card
+            item(key = "summary") {
+                SelahCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Day ${day.dayNumber}",
-                                color = if (isToday) palette.accent else palette.textPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (isToday) {
-                                Spacer(Modifier.width(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = palette.accent.copy(alpha = 0.16f)
-                                ) {
-                                    Text(
-                                        text = "TODAY",
-                                        color = palette.accent,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
+                        SectionLabel(activePlan.title)
+                        Text(
+                            text = "$pct%",
+                            color = palette.accent,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(activePlan.subtitle, color = palette.textSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            if (activePlan.totalChapters > 0) {
+                                completedKeys.size.toFloat() / activePlan.totalChapters
+                            } else 0f
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = palette.accent,
+                        trackColor = palette.surfaceAlt
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${completedKeys.size} / ${activePlan.totalChapters} chapters",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "$completedDays / ${activePlan.totalDays} days complete",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            // Day-by-Day Cards
+            items(activePlan.days, key = { "${activePlan.id}_day_${it.dayNumber}" }) { day ->
+                val allDone = day.assignments.isNotEmpty() && day.assignments.all { it.key() in completedKeys }
+                val isToday = day.dayNumber == todayNumber
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.surface,
+                    border = BorderStroke(
+                        width = if (isToday) 1.5.dp else 1.dp,
+                        color = when {
+                            isToday -> palette.accent
+                            allDone -> palette.accent.copy(alpha = 0.35f)
+                            else -> palette.border
+                        }
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Day ${day.dayNumber}",
+                                    color = if (isToday) palette.accent else palette.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (isToday) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = palette.accent.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "TODAY",
+                                            color = palette.accent,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
+
+                            if (allDone) {
+                                Text("Completed ✓", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
 
-                        if (allDone) {
-                            Text("Completed ✓", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                        Spacer(Modifier.height(8.dp))
 
-                    Spacer(Modifier.height(8.dp))
-
-                    day.assignments.forEach { assignment ->
-                        val checked = assignment.key() in completedKeys
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onOpenChapter(assignment.bookId, assignment.chapter) }
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (checked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                    contentDescription = "Toggle Completed",
-                                    tint = if (checked) palette.accent else palette.textSecondary,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clickable {
-                                            onToggleChapterDone(activePlan.id, assignment.key(), !checked)
-                                        }
-                                )
-                                Spacer(Modifier.width(10.dp))
+                        day.assignments.forEach { assignment ->
+                            val checked = assignment.key() in completedKeys
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onOpenChapter(assignment.bookId, assignment.chapter) }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(
+                                        imageVector = if (checked) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                        contentDescription = "Toggle Completed",
+                                        tint = if (checked) palette.accent else palette.textSecondary,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clickable {
+                                                onToggleChapterDone(activePlan.id, assignment.key(), !checked)
+                                            }
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = assignment.fullLabel(),
+                                        color = if (checked) palette.textSecondary else palette.textPrimary,
+                                        fontSize = 14.sp
+                                    )
+                                }
                                 Text(
-                                    text = assignment.fullLabel(),
-                                    color = if (checked) palette.textSecondary else palette.textPrimary,
-                                    fontSize = 14.sp
+                                    text = "Read →",
+                                    color = palette.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
-                            Text(
-                                text = "Read →",
-                                color = palette.accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
                         }
                     }
                 }
@@ -298,27 +405,35 @@ fun PlansScreen(
         item { Spacer(Modifier.height(16.dp)) }
     }
 
-    if (showResetConfirm) {
+    if (showManageDialog) {
         AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
+            onDismissRequest = { showManageDialog = false },
             containerColor = palette.surface,
-            title = { Text("Reset Challenge?", color = palette.textPrimary) },
+            title = { Text("Manage Challenge", color = palette.textPrimary) },
             text = {
                 Text(
-                    "This clears checked chapters for ${activePlan.title} and sets Day 1 to today. Your reading streak is preserved.",
+                    "Restart ${activePlan.title} from Day 1, or stop the challenge for now. Your daily reading streak is always preserved.",
                     color = palette.textSecondary
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onResetPlan(activePlan.id)
-                    showResetConfirm = false
-                }) {
-                    Text("Reset", color = palette.accent, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        onStopPlan()
+                        showManageDialog = false
+                    }) {
+                        Text("Stop", color = palette.textSecondary)
+                    }
+                    TextButton(onClick = {
+                        onResetPlan(activePlan.id)
+                        showManageDialog = false
+                    }) {
+                        Text("Restart Day 1", color = palette.accent, fontWeight = FontWeight.Bold)
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) {
+                TextButton(onClick = { showManageDialog = false }) {
                     Text("Cancel", color = palette.textSecondary)
                 }
             }

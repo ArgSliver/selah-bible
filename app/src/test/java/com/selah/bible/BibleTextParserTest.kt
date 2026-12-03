@@ -344,6 +344,41 @@ class BibleTextParserTest {
     }
 
     @Test
+    fun parsesNivAbbreviatedInlineExplicitRefsAcrossAllShortCodes() {
+        val parser = BibleTextParser("niv")
+        parser.feedText(
+            """
+            James
+            1
+            Ja. 1:1 James, a servant of God and of the Lord Jesus Christ, To the twelve tribes scattered among the nations: Greetings. Ja. 1:2 Consider it pure joy, my brothers, whenever you face trials of many kinds, Ja. 1:3 because you know that the testing of your faith develops perseverance. Ja. 1:4 Perseverance must finish its work so that you may be mature and complete, not lacking anything.
+            Ja. 1:5 If any of you lacks wisdom, he should ask God, who gives generously to all without finding fault, and it will be given to him.
+            Ja. 2:1 My brothers, as believers in our glorious Lord Jesus Christ, don't show favoritism.
+            1 Sa. 1:1 There was a certain man from Ramathaim, a Zuphite from the hill country of Ephraim.
+            2 Ch. 16:1 In the thirty-sixth year of Asa's reign Baasha king of Israel went up against Judah.
+            So. 1:1 Solomon's Song of Songs.
+            1 Co. 13:4 Love is patient, love is kind.
+            Ph. 4:13 I can do everything through him who gives me strength.
+            Pm. 1:1 Paul, a prisoner of Christ Jesus, and Timothy our brother.
+            1 Pt. 1:3 Praise be to the God and Father of our Lord Jesus Christ!
+            1 Jo. 4:8 Whoever does not love does not know God, because God is love.
+            Jd. 1:1 Jude, a servant of Jesus Christ and a brother of James.
+            Rv. 21:1 Then I saw a new heaven and a new earth.
+            """.trimIndent()
+        )
+        val verses = parser.finish()
+        val jas1 = verses.filter { it.bookId == 59 && it.chapter == 1 }
+        val jas2 = verses.filter { it.bookId == 59 && it.chapter == 2 }
+        assertEquals(listOf(1, 2, 3, 4, 5), jas1.map { it.verse })
+        assertTrue(jas1[0].text.startsWith("James, a servant of God"))
+        assertFalse(jas1.any { it.text.contains("Ja. 1:") })
+        assertEquals(listOf(1), jas2.map { it.verse })
+
+        // Confirm every newly added short abbreviation resolved to its exact canonical book!
+        val expectedBooks = setOf(59, 9, 14, 22, 46, 50, 57, 60, 62, 65, 66)
+        assertEquals(expectedBooks, verses.map { it.bookId }.toSet())
+    }
+
+    @Test
     fun infersKjvAndNltMetadataFromFilenames() {
         val (id1, code1, _) = BibleTextParser.inferTranslationMeta("NLT Study Bible.epub")
         assertEquals("nlt", id1)

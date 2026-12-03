@@ -1,6 +1,9 @@
 package com.selah.bible.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Favorite
@@ -41,9 +45,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +71,7 @@ import com.selah.bible.ui.components.SectionLabel
 import com.selah.bible.ui.components.SelahCard
 import com.selah.bible.ui.theme.LocalSelahPalette
 import com.selah.bible.ui.theme.SelahThemeCatalog
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @Composable
@@ -82,6 +95,37 @@ fun HomeScreen(
     val context = LocalContext.current
     val fontFamily = SelahThemeCatalog.rememberActiveFontFamily(settings)
     val onlyStarter = translations.size == 1 && translations.first().isBuiltIn
+
+    // Quick, battery-free flame ripple triggered ONLY when tapping Check In
+    var flameRippleTrigger by remember { mutableIntStateOf(0) }
+    val rippleProgress = remember { Animatable(0f) }
+    val flameScale = remember { Animatable(1f) }
+    val flameFlash = remember { Animatable(0f) }
+
+    LaunchedEffect(flameRippleTrigger) {
+        if (flameRippleTrigger > 0) {
+            rippleProgress.snapTo(0f)
+            flameScale.snapTo(1f)
+            flameFlash.snapTo(1f)
+            launch {
+                rippleProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 540, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                flameFlash.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                flameScale.animateTo(1.26f, animationSpec = tween(130, easing = FastOutSlowInEasing))
+                flameScale.animateTo(0.95f, animationSpec = tween(110, easing = FastOutSlowInEasing))
+                flameScale.animateTo(1.0f, animationSpec = tween(140, easing = FastOutSlowInEasing))
+            }
+        }
+    }
 
     val dayIndex = ((LocalDate.now().toEpochDay() - settings.planStartEpochDay).toInt() + 1)
         .coerceIn(1, activePlan.totalDays)
@@ -233,18 +277,45 @@ fun HomeScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(palette.accent.copy(alpha = 0.16f)),
+                            modifier = Modifier.size(44.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = palette.accent,
-                                modifier = Modifier.size(24.dp)
-                            )
+                            val rProg = rippleProgress.value
+                            val fFlash = flameFlash.value
+                            val warmFlame = Color(0xFFFF8F3F)
+                            val ringColor = lerp(palette.accent, warmFlame, fFlash)
+                            if (flameRippleTrigger > 0 && rProg > 0f && rProg < 1f) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .graphicsLayer {
+                                            val s = 1f + 0.9f * rProg
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = (1f - rProg) * 0.72f
+                                        }
+                                        .border(2.dp, ringColor, CircleShape)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(ringColor.copy(alpha = 0.16f + 0.22f * fFlash)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = ringColor,
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .graphicsLayer {
+                                            scaleX = flameScale.value
+                                            scaleY = flameScale.value
+                                        }
+                                )
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         Column {
@@ -288,7 +359,10 @@ fun HomeScreen(
                         }
                     } else {
                         Button(
-                            onClick = onMarkTodayRead,
+                            onClick = {
+                                flameRippleTrigger++
+                                onMarkTodayRead()
+                            },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.accent,
                                 contentColor = palette.onAccent
@@ -343,75 +417,116 @@ fun HomeScreen(
             }
         }
 
-        // Active Reading Challenge Quick Card
+        // Reading Challenge Quick Card (clean opt-in until started)
         item {
             SelahCard(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenPlans
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SectionLabel("Active Challenge")
+                if (!settings.hasStartedPlan) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CalendarMonth,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Reading Challenges",
+                                    color = palette.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Start Bible in a Year or a 30–90 day plan when ready",
+                                    color = palette.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Start →",
+                            color = palette.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SectionLabel("Active Challenge")
+                        Text(
+                            text = "Day $dayIndex / ${activePlan.totalDays}",
+                            color = palette.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Day $dayIndex / ${activePlan.totalDays}",
-                        color = palette.textSecondary,
-                        fontSize = 12.sp,
+                        text = activePlan.title,
+                        color = palette.textPrimary,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                }
 
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = activePlan.title,
-                    color = palette.textPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { planProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = palette.accent,
+                        trackColor = palette.surfaceAlt
+                    )
 
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { planProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = palette.accent,
-                    trackColor = palette.surfaceAlt
-                )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Today's reading:",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
 
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Today's reading:",
-                    color = palette.textSecondary,
-                    fontSize = 12.sp
-                )
-                Spacer(Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    todayPlanDay.assignments.take(4).forEach { assignment ->
-                        val done = assignment.key() in planCompletedKeys
-                        Surface(
-                            onClick = { onOpenReader(assignment.bookId, assignment.chapter, null) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (done) palette.accent.copy(alpha = 0.18f) else palette.surfaceAlt,
-                            border = BorderStroke(
-                                1.dp,
-                                if (done) palette.accent else palette.border
-                            )
-                        ) {
-                            Text(
-                                text = (if (done) "✓ " else "") + assignment.label(),
-                                color = if (done) palette.accent else palette.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        todayPlanDay.assignments.take(4).forEach { assignment ->
+                            val done = assignment.key() in planCompletedKeys
+                            Surface(
+                                onClick = { onOpenReader(assignment.bookId, assignment.chapter, null) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (done) palette.accent.copy(alpha = 0.18f) else palette.surfaceAlt,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (done) palette.accent else palette.border
+                                )
+                            ) {
+                                Text(
+                                    text = (if (done) "✓ " else "") + assignment.label(),
+                                    color = if (done) palette.accent else palette.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
