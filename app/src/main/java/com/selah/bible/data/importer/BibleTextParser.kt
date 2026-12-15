@@ -39,6 +39,7 @@ class BibleTextParser(private val translationId: String) {
 
     val parsedCount: Int get() = verseMap.size
     val currentBookName: String get() = currentBook?.name ?: ""
+    val isInBackMatter: Boolean get() = inBackMatterSection
 
     companion object {
         private val explicitRefRegex = Regex(
@@ -175,10 +176,10 @@ class BibleTextParser(private val translationId: String) {
         }
 
         val candidates = listOf(
+            cleaned,
             cleaned.replace(Regex("^(?:(?:ot|nt|bk|book|part|sec|ch|nlt|kjv|niv|esv|mev|bible)[\\s]*)*\\d{1,3}\\s+", RegexOption.IGNORE_CASE), "").trim(),
             cleaned.replace(Regex("^(?:0\\d+|[4-9]\\d|\\d{3,})\\s+"), "").trim(),
-            cleaned.replace(Regex("^\\d+\\s+"), "").trim(),
-            cleaned
+            cleaned.replace(Regex("^\\d+\\s+"), "").trim()
         ).distinct()
 
         for (cand in candidates) {
@@ -978,6 +979,15 @@ class BibleTextParser(private val translationId: String) {
             }
 
             if (vNum == 1 && currentVerse > 1 && savedVersesInCurrentChapter > 0 && currentChapter < activeBook.chapters) {
+                val prevChar = currentText.trimEnd().lastOrNull()
+                val midSentenceFootnote = i > 0 && (
+                    (segText.isNotEmpty() && segText.first().isLowerCase()) ||
+                    (prevChar != null && prevChar !in ".!?\"”’)")
+                )
+                if (midSentenceFootnote) {
+                    if (segText.isNotEmpty()) appendToCurrent(segText)
+                    continue
+                }
                 flushCurrentVerse()
                 currentChapter += 1
                 savedVersesInCurrentChapter = 0

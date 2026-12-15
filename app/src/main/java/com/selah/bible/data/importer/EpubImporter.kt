@@ -58,6 +58,18 @@ object EpubImporter {
         "<a\\b[^>]*(?:epub:type=[\"'][^\"']*noteref[^\"']*[\"']|class=[\"'][^\"']*(?:noteref|footnote|endnote)[^\"']*[\"'])[^>]*>[\\s\\S]*?</a>",
         RegexOption.IGNORE_CASE
     )
+    // Footnote definition paragraphs at the end of a book (e.g. Passio MEV index_split_040.html):
+    // <p><sup ...><small ...><a href="index_split_039.html#filepos...">1</a></small></sup> <span class="italic">17</span> Likely about...</p>
+    private val footnoteDefParagraphRegex = Regex(
+        "<p\\b[^>]*>\\s*(?:<a\\b[^>]*>\\s*</a>\\s*)*<sup\\b[^>]*>(?:<[^>]+>)*<a\\b[^>]*href=[\"'][^\"'#]+#[^\"']+[\"'][^>]*>[\\s\\S]*?</a>(?:<[^>]+>)*</sup>[\\s\\S]*?</p>",
+        RegexOption.IGNORE_CASE
+    )
+    // Mid-verse cross-file superscript footnote & cross-reference callouts (e.g. <sup><small><a href="index_split_012.html#filepos...">1</a></small></sup>)
+    // Real verse numbers NEVER link to a different HTML file!
+    private val crossFileSupCalloutRegex = Regex(
+        "<sup\\b[^>]*>(?:<[^>]+>)*<a\\b[^>]*href=[\"'][^\"'#]+#[^\"']+[\"'][^>]*>[\\s\\S]*?</a>(?:<[^>]+>)*</sup>",
+        RegexOption.IGNORE_CASE
+    )
     private val softNoteRefLinkRegex = Regex(
         "<a\\b[^>]*(?:href=[\"'][^\"']*#(?:fn|ftn|note|endnote|xref|ref)[^\"']*[\"']|class=[\"'][^\"']*(?:\\bfn\\b|xref|crossref)[^\"']*[\"'])[^>]*>([\\s\\S]*?)</a>",
         RegexOption.IGNORE_CASE
@@ -74,6 +86,11 @@ object EpubImporter {
     )
     private val headingClassParagraphRegex = Regex(
         "<p\\b[^>]*class=[\"'][^\"']*(?:book[-_]?title|booktitle|chapter[-_]?title|chap[-_]?title|subhead|section[-_]?head|pericope|\\bmt[1-3]?\\b|\\bms[1-3]?\\b|\\bs[1-3]\\b)[^\"']*[\"'][^>]*>([\\s\\S]*?)</p>",
+        RegexOption.IGNORE_CASE
+    )
+    // Calibre pericope subheadings like <p class="calibre_29"><span class="bold">The Law About the Altar</span></p>
+    private val boldOnlySubheadingParagraphRegex = Regex(
+        "<p\\b[^>]*>\\s*<(?:b|strong|span\\b[^>]*class=[\"'][^\"']*\\bbold\\b[^\"']*[\"'])[^>]*>([^<]{3,90})</(?:b|strong|span)>\\s*</p>",
         RegexOption.IGNORE_CASE
     )
     private val chapterDropCapRegex = Regex(
@@ -190,7 +207,6 @@ object EpubImporter {
             entriesToRead.forEachIndexed { idx, entryPath ->
                 val entry = resolveZipEntry(zip, entryLookup, entryPath) ?: return@forEachIndexed
                 val normalizedPath = normalizeZipPath(entry.name)
-                val html = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
 
                 val tocFileLabel = tocIndex.fileLabels[normalizedPath]
                     ?: tocIndex.fileLabels[entryPath]
@@ -206,6 +222,14 @@ object EpubImporter {
                     ?: tocIndex.anchorLabels[normalizedPath.lowercase()]
                     ?: emptyMap()
 
+                // Fast-skip trailing back-matter files (e.g. 1,100+ cross-reference files after Concordance/Maps)
+                if (parser.isInBackMatter && tocFileLabel.isNullOrBlank() && anchors.isEmpty() &&
+                    tocIndex.fileLabels.size >= 20 && parser.parsedCount >= 1000
+                ) {
+                    return@forEachIndexed
+                }
+
+                val html = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val plain = htmlToStructuredText(html, anchors)
                 parser.feedText(plain)
 
@@ -567,7 +591,11 @@ object EpubImporter {
             if (BibleCanon.findByFullBookTitle(alt) != null) "\n⟦H⟧$alt\n" else ""
         }
         s = emptyAnchorRegex.replace(s, "")
-        // 4. Strip footnote/noteref links WITHOUT deleting Reference Bible verse-number links (<a href="#ref_1_1">1</a>)!
+        // 4. Strip end-of-book footnote definition paragraphs and mid-verse cross-file superscript callouts
+        //    (e.g. <sup><small><a href="index_split_012.html#filepos...">1</a></small></sup> inside Genesis 1:2!)
+        //    WITHOUT deleting same-file verse-number links (<a href="#v2">2</a> or <a href="#ref_1_1">1</a>)!
+        s = footnoteDefParagraphRegex.replace(s, "\n")
+        s = crossFileSupCalloutRegex.replace(s, "")
         s = explicitNoterefRegex.replace(s, "")
         s = softNoteRefLinkRegex.replace(s) { m ->
             val innerVisible = allTagsRegex.replace(m.groupValues[1], "").trim()
@@ -581,7 +609,7 @@ object EpubImporter {
         s = inlineFootnoteCalloutRegex.replace(s, "")
         // 5. Convert drop-cap chapter numbers into explicit CHAPTER lines
         s = chapterDropCapRegex.replace(s) { m -> "\nCHAPTER ${m.groupValues[1]}\n" }
-        // 6. Tag clean h1-h4 & heading-class titles with ⟦H⟧ ONLY if they don't already contain CHAPTER/verse markers
+        // 6. Tag clean h1-h4, heading-class, and bold-only pericope subheadings with ⟦H⟧
         s = headingTagRegex.replace(s) { m ->
             val rawInner = m.groupValues[2]
             if ("CHAPTER " in rawInner || "⟦" in rawInner) {
@@ -598,6 +626,16 @@ object EpubImporter {
             } else {
                 val inner = allTagsRegex.replace(rawInner, "").replace(Regex("\\s+"), " ").trim()
                 if (inner.isNotEmpty() && inner.length <= 100) "\n⟦H⟧$inner\n" else "\n$rawInner\n"
+            }
+        }
+        s = boldOnlySubheadingParagraphRegex.replace(s) { m ->
+            val inner = m.groupValues[1].replace(Regex("\\s+"), " ").trim()
+            val endsSentence = inner.endsWith('.') || inner.endsWith('?') || inner.endsWith('!') ||
+                inner.endsWith(',') || inner.endsWith(';') || inner.endsWith('”') || inner.endsWith('"')
+            if (inner.isNotEmpty() && !endsSentence && inner.any { it.isLetter() } && "⟦" !in inner) {
+                "\n⟦H⟧$inner\n"
+            } else {
+                m.value
             }
         }
         // 7. Convert verse tags (including nested <a>/<b> inside <sup>, class="verse", and Calibre <span>/<b>/<a>N)

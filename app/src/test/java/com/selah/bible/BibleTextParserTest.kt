@@ -512,6 +512,210 @@ class BibleTextParserTest {
     }
 
     @Test
+    fun parsesExactPassioMevThinlineReferenceBibleSample() {
+        val tmpEpub = java.io.File.createTempFile("passio_mev_real_", ".epub")
+        try {
+            java.util.zip.ZipOutputStream(tmpEpub.outputStream()).use { zos ->
+                fun addEntry(name: String, content: String) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+
+                addEntry(
+                    "META-INF/container.xml",
+                    """
+                    <?xml version="1.0"?>
+                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                      <rootfiles>
+                        <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+                      </rootfiles>
+                    </container>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "content.opf",
+                    """
+                    <?xml version='1.0' encoding='utf-8'?>
+                    <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:creator>Passio Faith</dc:creator>
+                        <dc:title>Thinline Reference Bible: Modern English Version (MEV)</dc:title>
+                      </metadata>
+                      <manifest>
+                        <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                        <item id="s007" href="index_split_007.html" media-type="application/xhtml+xml"/>
+                        <item id="s008" href="index_split_008.html" media-type="application/xhtml+xml"/>
+                        <item id="s012" href="index_split_012.html" media-type="application/xhtml+xml"/>
+                        <item id="s015" href="index_split_015.html" media-type="application/xhtml+xml"/>
+                        <item id="s139" href="index_split_139.html" media-type="application/xhtml+xml"/>
+                        <item id="s209" href="index_split_209.html" media-type="application/xhtml+xml"/>
+                        <item id="s343" href="index_split_343.html" media-type="application/xhtml+xml"/>
+                        <item id="s346" href="index_split_346.html" media-type="application/xhtml+xml"/>
+                        <item id="s348" href="index_split_348.html" media-type="application/xhtml+xml"/>
+                        <item id="s355" href="index_split_355.html" media-type="application/xhtml+xml"/>
+                        <item id="s605" href="index_split_605.html" media-type="application/xhtml+xml"/>
+                      </manifest>
+                      <spine toc="ncx">
+                        <itemref idref="s007"/>
+                        <itemref idref="s008"/>
+                        <itemref idref="s012"/>
+                        <itemref idref="s015"/>
+                        <itemref idref="s139"/>
+                        <itemref idref="s209"/>
+                        <itemref idref="s343"/>
+                        <itemref idref="s346"/>
+                        <itemref idref="s348"/>
+                        <itemref idref="s355"/>
+                        <itemref idref="s605"/>
+                      </spine>
+                    </package>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "toc.ncx",
+                    """
+                    <?xml version='1.0' encoding='utf-8'?>
+                    <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+                      <navMap>
+                        <navPoint id="n1"><navLabel><text>Genesis (Ge)</text></navLabel><content src="index_split_007.html"/></navPoint>
+                        <navPoint id="n2"><navLabel><text>Exodus (Ex)</text></navLabel><content src="index_split_015.html"/></navPoint>
+                        <navPoint id="n3"><navLabel><text>Solomon (SS)</text></navLabel><content src="index_split_139.html"/></navPoint>
+                        <navPoint id="n4"><navLabel><text>Lamentations (La)</text></navLabel><content src="index_split_209.html"/></navPoint>
+                        <navPoint id="n5"><navLabel><text>1 John (1Jn)</text></navLabel><content src="index_split_343.html"/></navPoint>
+                        <navPoint id="n6"><navLabel><text>2 John (2Jn)</text></navLabel><content src="index_split_346.html"/></navPoint>
+                        <navPoint id="n7"><navLabel><text>3 John (3Jn)</text></navLabel><content src="index_split_348.html"/></navPoint>
+                        <navPoint id="n8"><navLabel><text>Concordance</text></navLabel><content src="index_split_355.html"/></navPoint>
+                      </navMap>
+                    </ncx>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_007.html",
+                    """
+                    <html><body>
+                    <p id="filepos37245" class="calibre_27"><span class="calibre3"><span class="italic">The First Book of Moses, Called</span></span></p>
+                    <p class="calibre_1"><span class="calibre1">G</span><span class="calibre5">ENESIS</span></p>
+                    <blockquote class="calibre_28"><span class="calibre1">G</span>enesis was probably written between 1440 and 1400 BC.</blockquote>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_008.html",
+                    """
+                    <html><body>
+                    <p class="calibre_29"><span class="bold">The Creation</span></p>
+                    <p id="filepos38678" class="calibre_23"><span class="calibre1">1</span> In the beginning<a id="filepos38762"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_1512.html#filepos17559035"><span class="calibre8">a    </span></a></small></sup> God created the heavens and the earth.<a id="filepos38891"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_1560.html#filepos17732475"><span class="calibre8">b    </span></a></small></sup>
+                    <a id="filepos38982"></a><sup class="calibre6"><small class="calibre7"><span class="calibre8">2    </span></small></sup> The earth was formless and void,<a id="filepos39079"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_1560.html#filepos17732798"><span class="calibre8">a    </span></a></small></sup>
+                    <sup class="calibre6"><small id="filepos39175" class="calibre7"><a href="index_split_012.html#filepos490218"><span class="calibre8">1    </span></a></small></sup> darkness was over the surface of the deep, and the Spirit of God was moving <sup class="calibre6"><small id="filepos39335" class="calibre7"><a href="index_split_012.html#filepos490498"><span class="calibre8">2    </span></a></small></sup> over the surface of the water.<a id="filepos39444"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_1512.html#filepos17559300"><span class="calibre8">b    </span></a></small></sup></p>
+                    <p id="filepos39538" class="calibre_30"><sup class="calibre6"><small class="calibre7"><span class="calibre8">3    </span></small></sup> God said,<a id="filepos39648"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_1560.html#filepos17732991"><span class="calibre8">a    </span></a></small></sup> “Let there be light,” and there was light.<a id="filepos39785"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_1366.html#filepos16941482"><span class="calibre8">b    </span></a></small></sup></p>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_012.html",
+                    """
+                    <html><body>
+                    <p class="calibre_36"><sup class="calibre6"><small id="filepos490218" class="calibre7"><a href="index_split_008.html#filepos39175"><span class="calibre10">1    </span></a></small></sup> <span class="calibre4"><span class="italic">2</span></span><span class="calibre4"> Or hovering.</span></p>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_015.html",
+                    """
+                    <html><body>
+                    <h2 class="calibre14">CHAPTER 20</h2>
+                    <p class="calibre_18"><sup class="calibre6"><small class="calibre7"><span class="calibre8">1    </span></small></sup> The people stood a distance away as Moses drew near to the thick darkness where God was.<a id="filepos679711"></a><sup class="calibre6"><small class="calibre7"><a href="index_split_462.html#filepos13997816"><span class="calibre8">a    </span></a></small></sup></p>
+                    <p class="calibre_29"><span class="bold">The Law About the Altar</span></p>
+                    <p class="calibre_18"><sup class="calibre6"><small class="calibre7"><span class="calibre8">2    </span></small></sup> Then the L<span class="calibre4">ORD</span> said to Moses: Thus you shall say to the children of Israel.</p>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_139.html",
+                    """
+                    <html><body>
+                    <p class="calibre_23"><span class="calibre1">1</span> The song of songs, which is Solomon’s.</p>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_209.html",
+                    """
+                    <html><body>
+                    <h2 class="calibre14">CHAPTER 3</h2>
+                    <p class="calibre_29"><span class="bold">The Prophet’s Anguish</span></p>
+                    <p class="calibre_14"><sup class="calibre6"><small class="calibre7"><span class="calibre8">1    </span></small></sup> I am the man who has seen affliction</p>
+                    <blockquote class="calibre_33"><blockquote class="calibre_8">by the rod of His wrath.<sup class="calibre6"><small class="calibre7"><a href="index_split_1561.html#filepos17741616"><span class="calibre8">a    </span></a></small></sup></blockquote><a></a></blockquote>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "index_split_343.html",
+                    """<html><body><p class="calibre_23"><span class="calibre1">1</span> That which was from the beginning, which we have heard.</p></body></html>"""
+                )
+                addEntry(
+                    "index_split_346.html",
+                    """<html><body><p class="calibre_23"><span class="calibre1">1</span> The elder, to the elect lady and her children, whom I love in truth.</p></body></html>"""
+                )
+                addEntry(
+                    "index_split_348.html",
+                    """<html><body><p class="calibre_23"><span class="calibre1">1</span> The elder, to the beloved Gaius, whom I love in truth.</p></body></html>"""
+                )
+                addEntry("index_split_355.html", "<html><body><p>AARON Ex 4:14</p></body></html>")
+                addEntry(
+                    "index_split_605.html",
+                    """
+                    <html><body>
+                    <h2 class="calibre14">Chapter 2</h2>
+                    <p class="calibre_14">1   <a></a><a href="index_split_353.html#filepos11377140">a  </a></p>
+                    </body></html>
+                    """.trimIndent()
+                )
+            }
+
+            val batch = EpubImporter.parseZipFile(
+                epubFile = tmpEpub,
+                fileName = "Thinline Reference Bible_ Moder - Passio Faith.epub"
+            )
+            assertEquals("mev", batch.detected.id)
+
+            // Genesis 1:1, 1:2 (intact despite mid-verse footnotes 1 and 2!), 1:3 — and ZERO fake Genesis Chapter 2!
+            val gen1 = batch.verses.filter { it.bookId == 1 && it.chapter == 1 }
+            val gen2 = batch.verses.filter { it.bookId == 1 && it.chapter == 2 }
+            assertEquals(listOf(1, 2, 3), gen1.map { it.verse })
+            assertTrue("Genesis 1:2 must stay complete in ch 1: ${gen1[1].text}",
+                gen1[1].text.contains("formless and void") &&
+                gen1[1].text.contains("darkness was over the surface") &&
+                gen1[1].text.contains("over the surface of the water")
+            )
+            assertFalse("Genesis 1:2 must not leak footnote 'Or hovering'", gen1.any { it.text.contains("hovering") })
+            assertTrue("Mid-verse footnotes 1 & 2 must NOT create a fake Genesis 2", gen2.isEmpty())
+
+            // Exodus 20:1 must NOT have bold subheading "The Law About the Altar" glued onto it!
+            val ex20 = batch.verses.filter { it.bookId == 2 && it.chapter == 20 }
+            assertEquals(listOf(1, 2), ex20.map { it.verse })
+            assertFalse("Bold subheading must not leak into Ex 20:1: ${ex20[0].text}", ex20[0].text.contains("Law About the Altar"))
+            assertTrue(ex20[1].text.contains("LORD said to Moses"))
+
+            // Lamentations 3:1 merges blockquote poetry line cleanly without bold subheading
+            val lam3 = batch.verses.filter { it.bookId == 25 && it.chapter == 3 }
+            assertEquals(1, lam3.size)
+            assertTrue(lam3[0].text.contains("seen affliction") && lam3[0].text.contains("rod of His wrath"))
+            assertFalse(lam3[0].text.contains("Anguish"))
+
+            // Solomon (SS) + 1 John, 2 John, 3 John must ALL resolve to their exact canonical book IDs!
+            assertEquals(1, batch.verses.count { it.bookId == 22 })
+            assertEquals(1, batch.verses.count { it.bookId == 62 })
+            assertEquals(1, batch.verses.count { it.bookId == 63 })
+            assertEquals(1, batch.verses.count { it.bookId == 64 })
+            assertEquals("1/2/3 John must not leak into Gospel of John (book 43)", 0, batch.verses.count { it.bookId == 43 })
+        } finally {
+            tmpEpub.delete()
+        }
+    }
+
+    @Test
     fun infersKjvAndNltMetadataFromFilenames() {
         val (id1, code1, _) = BibleTextParser.inferTranslationMeta("NLT Study Bible.epub")
         assertEquals("nlt", id1)
