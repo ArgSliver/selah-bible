@@ -379,6 +379,139 @@ class BibleTextParserTest {
     }
 
     @Test
+    fun parsesEndToEndReferenceBibleEpubWithTocAnchorsNbspLinksAndCrossRefs() {
+        val tmpEpub = java.io.File.createTempFile("mev_thinline_ref_", ".epub")
+        try {
+            java.util.zip.ZipOutputStream(tmpEpub.outputStream()).use { zos ->
+                fun addEntry(name: String, content: String) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(name))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+
+                addEntry(
+                    "META-INF/container.xml",
+                    """
+                    <?xml version="1.0"?>
+                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                      <rootfiles>
+                        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                      </rootfiles>
+                    </container>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "OEBPS/content.opf",
+                    """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:title>Thinline Reference Bible: Modern English Version</dc:title>
+                        <dc:creator>Passio Faith</dc:creator>
+                      </metadata>
+                      <manifest>
+                        <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                        <item id="s1" href="Text/index_split_001.html" media-type="application/xhtml+xml"/>
+                        <item id="fn" href="Text/index_split_099.html" media-type="application/xhtml+xml"/>
+                      </manifest>
+                      <spine toc="ncx">
+                        <itemref idref="s1"/>
+                        <itemref idref="fn" linear="no"/>
+                      </spine>
+                    </package>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "OEBPS/toc.ncx",
+                    """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+                      <navMap>
+                        <navPoint id="p1"><navLabel><text>Genesis</text></navLabel><content src="Text/index_split_001.html#filepos1000"/></navPoint>
+                        <navPoint id="p2"><navLabel><text>Chapter 2</text></navLabel><content src="Text/index_split_001.html#filepos2000"/></navPoint>
+                        <navPoint id="p3"><navLabel><text>Psalms</text></navLabel><content src="Text/index_split_001.html#filepos3000"/></navPoint>
+                        <navPoint id="p4"><navLabel><text>Concordance</text></navLabel><content src="Text/index_split_001.html#filepos9000"/></navPoint>
+                      </navMap>
+                    </ncx>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "OEBPS/Text/index_split_001.html",
+                    """
+                    <html><body>
+                      <a id="filepos1000"></a>
+                      <p class="calibre_title">G E N E S I S</p>
+                      <p class="nav"><a href="#c1">1</a> | <a href="#c2">2</a> | <a href="#c3">3</a></p>
+                      <div><a href="#c1">1</a></div>
+                      <div><a href="#c2">2</a></div>
+                      <div><a href="#c1">1</a></div>
+                      <p class="calibre1">
+                        <sup>1&nbsp;</sup>In the beginning God created the heavens and the earth.<a href="index_split_099.html#fn1"><sup>a</sup></a>
+                        <span class="calibre5">2&#160;</span>The earth was formless and empty, and darkness covered the deep waters.<sup>aa</sup>
+                        <a href="#ref_gen1_3">3</a>&nbsp;Then God said, "Let there be light," and there was light.<span class="xref">b</span>
+                      </p>
+                      <p>a John 1:1; Heb. 11:3</p>
+                      <p>Ps. 33:6</p>
+                      <div class="footnote"><div>1:1 Nested footnote div that must never leak into scripture.</div></div>
+                      <a id="filepos2000"></a>
+                      <p class="calibre1">
+                        <span class="calibre5">1&nbsp;</span>Thus the heavens and the earth were finished, and all the host of them.
+                        <span class="calibre5">2&nbsp;</span>On the seventh day God ended His work which He had done.
+                      </p>
+                      <a id="filepos3000"></a>
+                      <p>Psalm 23</p>
+                      <p>To the Chief Musician. A Psalm of David.</p>
+                      <p>
+                        <sup>1&nbsp;</sup>The L<span>ORD</span> is my shepherd; I shall not want.
+                        <sup>2&nbsp;</sup>He makes me lie down in green pastures; He leads me beside still waters.
+                      </p>
+                      <a id="filepos9000"></a>
+                      <p>John 3:16 Backmatter concordance entry that must NOT pollute scripture.</p>
+                    </body></html>
+                    """.trimIndent()
+                )
+                addEntry(
+                    "OEBPS/Text/index_split_099.html",
+                    """
+                    <html><body>
+                      <p>Genesis 1:1 Non-linear endnote file that must be skipped completely.</p>
+                    </body></html>
+                    """.trimIndent()
+                )
+            }
+
+            val batch = EpubImporter.parseZipFile(
+                epubFile = tmpEpub,
+                fileName = "Thinline Reference Bible_ Moder - Passio Faith.epub"
+            )
+            assertEquals("mev", batch.detected.id)
+            assertEquals("MEV", batch.detected.code)
+
+            val gen1 = batch.verses.filter { it.bookId == 1 && it.chapter == 1 }
+            val gen2 = batch.verses.filter { it.bookId == 1 && it.chapter == 2 }
+            val ps23 = batch.verses.filter { it.bookId == 19 && it.chapter == 23 }
+            val johnVerses = batch.verses.filter { it.bookId == 43 }
+
+            assertEquals(listOf(1, 2, 3), gen1.map { it.verse })
+            assertTrue(gen1[0].text.contains("heavens and the earth"))
+            assertFalse(gen1[0].text.contains("John 1:1"))
+            assertFalse(gen1[0].text.contains("Nested footnote"))
+            assertTrue(gen1[2].text.contains("Let there be light"))
+
+            assertEquals(listOf(1, 2), gen2.map { it.verse })
+            assertTrue(gen2[0].text.contains("heavens and the earth were finished"))
+
+            assertEquals(listOf(1, 2), ps23.map { it.verse })
+            assertTrue("Superscription should be replaced by explicit verse 1: ${ps23[0].text}", ps23[0].text.contains("LORD is my shepherd"))
+            assertFalse(ps23[0].text.contains("Chief Musician"))
+
+            assertTrue("Back-matter concordance must not inject John 3:16", johnVerses.isEmpty())
+        } finally {
+            tmpEpub.delete()
+        }
+    }
+
+    @Test
     fun infersKjvAndNltMetadataFromFilenames() {
         val (id1, code1, _) = BibleTextParser.inferTranslationMeta("NLT Study Bible.epub")
         assertEquals("nlt", id1)

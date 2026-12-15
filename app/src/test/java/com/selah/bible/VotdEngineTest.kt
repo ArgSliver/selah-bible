@@ -73,4 +73,62 @@ class VotdEngineTest {
             assertTrue("Passage should end cleanly: ${pick.second}", lastChar == '.' || lastChar == '?' || lastChar == '!')
         }
     }
+
+    @Test
+    fun rejectsRitualAndDanglingNarrativeFragments() {
+        val verses = listOf(
+            BibleVerse("kjv", 3, 4, 3, "If the priest that is anointed do sin according to the sin of the people; then let him bring for his sin a young bullock without blemish unto the LORD for a sin offering."),
+            BibleVerse("kjv", 9, 1, 1, "And it came to pass in those days that he went up from his city year by year.")
+        )
+        assertNull(VotdCoherence.buildCoherentPassage(verses, 0))
+        assertNull(VotdCoherence.buildCoherentPassage(verses, 1))
+    }
+
+    @Test
+    fun prioritizesInspirationalCuratedAndContextualVersesOverObscureChapters() {
+        val chapters = mapOf(
+            (3 to 1) to listOf(
+                BibleVerse("mev", 3, 1, 3, "If his offering is a burnt offering from the herd, let him offer a male without blemish."),
+                BibleVerse("mev", 3, 1, 5, "He shall kill the bullock before the LORD and sprinkle the blood around the altar.")
+            ),
+            (19 to 23) to listOf(
+                BibleVerse("mev", 19, 23, 1, "The LORD is my shepherd; I shall not want."),
+                BibleVerse("mev", 19, 23, 2, "He makes me lie down in green pastures; He leads me beside still waters."),
+                BibleVerse("mev", 19, 23, 3, "He restores my soul; He leads me in the paths of righteousness for His name's sake."),
+                BibleVerse("mev", 19, 23, 4, "Even though I walk through the valley of the shadow of death, I will fear no evil; for You are with me; Your rod and Your staff, they comfort me.")
+            ),
+            (50 to 4) to listOf(
+                BibleVerse("mev", 50, 4, 6, "Be anxious for nothing, but in everything, by prayer and supplication with gratitude, make your requests known to God."),
+                BibleVerse("mev", 50, 4, 7, "And the peace of God, which surpasses all understanding, will protect your hearts and minds through Christ Jesus."),
+                BibleVerse("mev", 50, 4, 13, "I can do all things because of Christ who strengthens me.")
+            )
+        )
+
+        val shown = mutableSetOf<String>()
+        val rng = Random(7L)
+        repeat(4) {
+            val pick = VotdCoherence.selectRandomCoherent(
+                availableChapters = chapters.keys.toList(),
+                chapterLoader = { b, c -> chapters[b to c].orEmpty() },
+                alreadyShownKeys = shown,
+                random = rng
+            )
+            assertNotNull(pick)
+            assertTrue("Should pick inspirational Psalms/Philippians, never Leviticus ritual", pick!!.first.bookId != 3)
+            shown.add(VotdCoherence.historyKey(pick.first))
+        }
+
+        val upliftingScore = VotdCoherence.scoreInspirationalContext(
+            50,
+            "And the peace of God, which surpasses all understanding, will protect your hearts and minds through Christ Jesus."
+        )
+        val vagueNarrativeScore = VotdCoherence.scoreInspirationalContext(
+            11,
+            "He stayed in that city for three days and sent messengers to the gate."
+        )
+        assertTrue(
+            "Inspirational verse ($upliftingScore) should outscore vague narrative ($vagueNarrativeScore)",
+            upliftingScore > vagueNarrativeScore + 4
+        )
+    }
 }

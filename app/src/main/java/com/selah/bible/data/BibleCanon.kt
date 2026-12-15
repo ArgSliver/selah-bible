@@ -362,6 +362,18 @@ object BibleCanon {
         if (norm.isEmpty()) return null
         table[norm]?.let { return it }
 
+        // Handle letter-spaced decorative headings like "G E N E S I S" or "1 K I N G S"
+        if (' ' in norm) {
+            val tokens = norm.split(' ')
+            if (tokens.size >= 4 && tokens.all { it.length == 1 }) {
+                val collapsed = tokens.joinToString("")
+                table[collapsed]?.let { return it }
+                if (collapsed.length >= 4 && collapsed[0] in '1'..'3') {
+                    table["${collapsed[0]} ${collapsed.substring(1)}"]?.let { return it }
+                }
+            }
+        }
+
         // Handle titles with parenthetical alternate names like "Song of Songs (Song of Solomon)"
         if ('(' in raw) {
             val beforeParen = raw.substringBefore('(').trim()

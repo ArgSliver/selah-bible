@@ -24,8 +24,11 @@ class BibleTextParser(private val translationId: String) {
     private var currentVerse: Int = 0
     private val currentText = StringBuilder()
     private var expectingImplicitVerseOne: Boolean = false
+    private var currentVerseWasImplicit: Boolean = false
     private var lastLineWasExplicitRef: Boolean = false
-    private var sawMarkedVersesInCurrentBook: Boolean = false
+    private var markedVerseCountInCurrentBook: Int = 0
+    private var savedVersesInCurrentChapter: Int = 0
+    private var inBackMatterSection: Boolean = false
     // Tracks speculative standalone chapter advances so a stray PDF page number ("2" during Genesis 1:25)
     // automatically reverts if the very next line continues with verse 26!
     private var tentativeChapterFrom: Int = 0
@@ -77,6 +80,10 @@ class BibleTextParser(private val translationId: String) {
             "^(?:cf\\.?|study\\s+notes?|cross-?ref(?:erence)?s?|footnotes?)\\b|^(?:see|compare|also|notes?)\\s+(?:note|notes|also|[1-3]?\\s?[A-Za-z.]+\\s+\\d{1,3}:\\d{1,3}|\\d{1,3}:\\d{1,3})",
             RegexOption.IGNORE_CASE
         )
+        private val nonScriptureSectionHeadingRegex = Regex(
+            "^(?:concordance|glossary|dictionary|bible\\s+dictionary|endnotes?|footnotes?|cross[- ]?references?|references|notes|study\\s+notes|topical\\s+index|subject\\s+index|scripture\\s+index|index|maps|bibliography|acknowledgments?|copyright|colophon|about\\s+the\\s+(?:publisher|translation|mev|niv|nlt|esv|kjv)|table\\s+of\\s+contents|contents|reading\\s+plan|one[- ]?year\\s+reading\\s+plan|daily\\s+reading\\s+plan|weights\\s+and\\s+measures)$",
+            RegexOption.IGNORE_CASE
+        )
 
         private val songSpeakerLabels = setOf(
             "young woman", "young man", "young women of jerusalem", "friends",
@@ -98,36 +105,87 @@ class BibleTextParser(private val translationId: String) {
         }
     }
 
+    private fun switchToBook(book: BibleBook, initialChapter: Int = if (book.chapters == 1) 1 else 0) {
+        flushCurrentVerse()
+        if (book.id != currentBook?.id) {
+            markedVerseCountInCurrentBook = 0
+        }
+        inBackMatterSection = false
+        currentBook = book
+        currentChapter = initialChapter
+        currentVerse = 0
+        savedVersesInCurrentChapter = 0
+        expectingImplicitVerseOne = (initialChapter > 0)
+        currentVerseWasImplicit = false
+        lastLineWasExplicitRef = false
+        tentativeChapterFrom = 0
+        tentativeVerseFrom = 0
+    }
+
+    private fun exitToNonScriptureSection() {
+        flushCurrentVerse()
+        inBackMatterSection = true
+        currentBook = null
+        currentChapter = 0
+        currentVerse = 0
+        savedVersesInCurrentChapter = 0
+        expectingImplicitVerseOne = false
+        currentVerseWasImplicit = false
+        lastLineWasExplicitRef = false
+        tentativeChapterFrom = 0
+        tentativeVerseFrom = 0
+    }
+
     /**
-     * Soft starting hint from EPUB section filename (e.g. "08_RUT.xhtml", "22_SOL_01.xhtml", "41_Mark.xhtml").
+     * Soft starting hint from EPUB section filename or TOC label (e.g. "08_RUT.xhtml", "Genesis", "Chapter 1").
      * Never locks out subsequent books if an EPUB packs multiple books in one XHTML file.
      */
     fun hintSectionTitle(title: String) {
-        val base = title
+        val cleaned = title
             .replace(Regex("\\.(x?html?|xml|txt)$", RegexOption.IGNORE_CASE), "")
             .replace('_', ' ')
             .replace('-', ' ')
             .replace(Regex("\\s+"), " ")
             .trim()
+        if (cleaned.isEmpty()) return
+
+        if (nonScriptureSectionHeadingRegex.matches(cleaned)) {
+            exitToNonScriptureSection()
+            return
+        }
+
+        // Handle "Chapter N" / "Psalm N" TOC labels for files belonging to the active book
+        chapterHeadingRegex.matchEntire(cleaned)?.let { m ->
+            val activeBook = currentBook
+            val ch = BibleCanon.parseChapterNumber(m.groupValues[1])
+            if (activeBook != null && ch != null && ch in 1..activeBook.chapters) {
+                if (currentChapter != ch || currentVerse == 0) {
+                    flushCurrentVerse()
+                    currentChapter = ch
+                    currentVerse = 0
+                    savedVersesInCurrentChapter = 0
+                    expectingImplicitVerseOne = true
+                    currentVerseWasImplicit = false
+                    lastLineWasExplicitRef = false
+                    tentativeChapterFrom = 0
+                    tentativeVerseFrom = 0
+                }
+                return
+            }
+        }
 
         val candidates = listOf(
-            base.replace(Regex("^(?:(?:ot|nt|bk|book|part|sec|ch|nlt|kjv|niv|esv|mev|bible)[\\s]*)*\\d{1,3}\\s+", RegexOption.IGNORE_CASE), "").trim(),
-            base.replace(Regex("^(?:0\\d+|[4-9]\\d|\\d{3,})\\s+"), "").trim(),
-            base.replace(Regex("^\\d+\\s+"), "").trim(),
-            base
+            cleaned.replace(Regex("^(?:(?:ot|nt|bk|book|part|sec|ch|nlt|kjv|niv|esv|mev|bible)[\\s]*)*\\d{1,3}\\s+", RegexOption.IGNORE_CASE), "").trim(),
+            cleaned.replace(Regex("^(?:0\\d+|[4-9]\\d|\\d{3,})\\s+"), "").trim(),
+            cleaned.replace(Regex("^\\d+\\s+"), "").trim(),
+            cleaned
         ).distinct()
 
         for (cand in candidates) {
             val directBook = BibleCanon.findByName(cand)
             if (directBook != null) {
                 if (directBook.id != currentBook?.id) {
-                    flushCurrentVerse()
-                    currentBook = directBook
-                    currentChapter = if (directBook.chapters == 1) 1 else 0
-                    currentVerse = 0
-                    expectingImplicitVerseOne = (directBook.chapters == 1)
-                    lastLineWasExplicitRef = false
-                    sawMarkedVersesInCurrentBook = false
+                    switchToBook(directBook)
                 }
                 return
             }
@@ -137,13 +195,7 @@ class BibleTextParser(private val translationId: String) {
                 val book = BibleCanon.findByName(m.groupValues[1])
                 val ch = m.groupValues[2].toIntOrNull()
                 if (book != null && ch != null && ch in 1..book.chapters) {
-                    flushCurrentVerse()
-                    if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
-                    currentBook = book
-                    currentChapter = ch
-                    currentVerse = 0
-                    expectingImplicitVerseOne = true
-                    lastLineWasExplicitRef = false
+                    switchToBook(book, ch)
                     return
                 }
             }
@@ -164,6 +216,7 @@ class BibleTextParser(private val translationId: String) {
         flushCurrentVerse()
         currentVerse = 0
         expectingImplicitVerseOne = false
+        currentVerseWasImplicit = false
     }
 
     private data class ExplicitRefHit(
@@ -175,6 +228,12 @@ class BibleTextParser(private val translationId: String) {
     )
 
     private fun tryProcessExplicitRefs(line: String): Boolean {
+        // Reject pure cross-reference citation lists immediately ("a John 1:1; Heb 11:3", "Gen. 1:1; Ps. 33:6")
+        if (isPureCrossRefList(line)) {
+            if (currentVerse > 0) exitVerseForStudyNote()
+            return true
+        }
+
         // 1a. Collect valid inline "Book. Ch:V" hits (e.g. "Ja. 1:1 ... Ja. 1:2 ... Ja. 1:3 ...")
         val rawHits = inlineExplicitRefRegex.findAll(line).toList()
         val validHits = ArrayList<ExplicitRefHit>(rawHits.size)
@@ -218,9 +277,10 @@ class BibleTextParser(private val translationId: String) {
                 val body = line.substring(hit.endExclusive, segEnd).trim()
 
                 val cur = currentBook
-                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
-                    !handledAny && hit.book.id != cur.id && hit.book.id != cur.id + 1
-                if (isStrayIntroQuote) continue
+                val isDistantBook = cur != null && hit.book.id != cur.id && hit.book.id != cur.id + 1
+                val isStrayIntroQuote = isDistantBook && currentChapter == 0 && !lastLineWasExplicitRef && !handledAny
+                val isMidBookCrossRef = isDistantBook && markedVerseCountInCurrentBook >= 3 && !lastLineWasExplicitRef
+                if (isStrayIntroQuote || isMidBookCrossRef) continue
 
                 if (body.isNotEmpty() && isStudyNoteOrCrossRef(body, allowSingleWordAbbrev = true)) {
                     exitVerseForStudyNote()
@@ -228,12 +288,23 @@ class BibleTextParser(private val translationId: String) {
                     continue
                 }
 
+                // Standalone "OtherBook Ch:V" with empty body during an active chapter is a cross-reference
+                if (body.isEmpty() && isDistantBook && currentChapter > 0 && !lastLineWasExplicitRef) {
+                    continue
+                }
+
                 flushCurrentVerse()
-                if (hit.book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
+                if (hit.book.id != currentBook?.id) {
+                    markedVerseCountInCurrentBook = 0
+                    savedVersesInCurrentChapter = 0
+                } else if (hit.chapter != currentChapter) {
+                    savedVersesInCurrentChapter = 0
+                }
                 currentBook = hit.book
                 currentChapter = hit.chapter
                 currentVerse = hit.verse
                 expectingImplicitVerseOne = false
+                currentVerseWasImplicit = false
                 lastLineWasExplicitRef = true
                 tentativeChapterFrom = 0
                 tentativeVerseFrom = 0
@@ -253,15 +324,22 @@ class BibleTextParser(private val translationId: String) {
             val body = m.groupValues[4].trim()
             if (book != null && ch != null && v != null && ch in 1..book.chapters && v in 1..176) {
                 val cur = currentBook
-                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
-                    book.id != cur.id && book.id != cur.id + 1
-                if (!isStrayIntroQuote && !isStudyNoteOrCrossRef(body, allowSingleWordAbbrev = true)) {
+                val isDistantBook = cur != null && book.id != cur.id && book.id != cur.id + 1
+                val isStrayIntroQuote = isDistantBook && currentChapter == 0 && !lastLineWasExplicitRef
+                val isMidBookCrossRef = isDistantBook && markedVerseCountInCurrentBook >= 3 && !lastLineWasExplicitRef
+                if (!isStrayIntroQuote && !isMidBookCrossRef && !isStudyNoteOrCrossRef(body, allowSingleWordAbbrev = true)) {
                     flushCurrentVerse()
-                    if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
+                    if (book.id != currentBook?.id) {
+                        markedVerseCountInCurrentBook = 0
+                        savedVersesInCurrentChapter = 0
+                    } else if (ch != currentChapter) {
+                        savedVersesInCurrentChapter = 0
+                    }
                     currentBook = book
                     currentChapter = ch
                     currentVerse = v
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     lastLineWasExplicitRef = true
                     tentativeChapterFrom = 0
                     tentativeVerseFrom = 0
@@ -278,15 +356,22 @@ class BibleTextParser(private val translationId: String) {
             val v = m.groupValues[3].toIntOrNull()
             if (book != null && ch != null && v != null && ch in 1..book.chapters && v in 1..176) {
                 val cur = currentBook
-                val isStrayIntroQuote = cur != null && currentChapter == 0 && !lastLineWasExplicitRef &&
-                    book.id != cur.id && book.id != cur.id + 1
-                if (!isStrayIntroQuote) {
+                val isDistantBook = cur != null && book.id != cur.id && book.id != cur.id + 1
+                // Never let a standalone cross-reference ("John 1:1", "Ps. 33:6") hijack an active chapter or book intro
+                val isCrossRefHijack = isDistantBook && !lastLineWasExplicitRef
+                if (!isCrossRefHijack) {
                     flushCurrentVerse()
-                    if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
+                    if (book.id != currentBook?.id) {
+                        markedVerseCountInCurrentBook = 0
+                        savedVersesInCurrentChapter = 0
+                    } else if (ch != currentChapter) {
+                        savedVersesInCurrentChapter = 0
+                    }
                     currentBook = book
                     currentChapter = ch
                     currentVerse = v
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     lastLineWasExplicitRef = true
                     tentativeChapterFrom = 0
                     tentativeVerseFrom = 0
@@ -298,12 +383,48 @@ class BibleTextParser(private val translationId: String) {
         return false
     }
 
+    private fun handleStandaloneNumber(num: Int, activeBook: BibleBook) {
+        if (num !in 1..activeBook.chapters) return
+        // If a book chapter navigation grid stepped through empty chapters (1, 2, ... N) with 0 verses
+        // and now "1" arrives again for real Chapter 1, reset cleanly back to Chapter 1!
+        if (num == 1 && currentChapter > 1 && savedVersesInCurrentChapter == 0) {
+            flushCurrentVerse()
+            currentChapter = 1
+            currentVerse = 0
+            savedVersesInCurrentChapter = 0
+            expectingImplicitVerseOne = true
+            currentVerseWasImplicit = false
+            lastLineWasExplicitRef = false
+            tentativeChapterFrom = 0
+            tentativeVerseFrom = 0
+            return
+        }
+        if (currentChapter == 0 || num == currentChapter + 1) {
+            val prevCh = currentChapter
+            val prevV = currentVerse
+            flushCurrentVerse()
+            tentativeChapterFrom = if (prevCh > 0 && prevV > 0) prevCh else 0
+            tentativeVerseFrom = if (prevCh > 0 && prevV > 0) prevV else 0
+            currentChapter = num
+            currentVerse = 0
+            savedVersesInCurrentChapter = 0
+            expectingImplicitVerseOne = true
+            currentVerseWasImplicit = false
+            lastLineWasExplicitRef = false
+        }
+    }
+
     private fun processLine(rawLine: String) {
         if (rawLine.isEmpty()) return
 
         val isHtmlHeading = rawLine.startsWith("⟦H⟧")
         val line = if (isHtmlHeading) rawLine.removePrefix("⟦H⟧").trim() else rawLine
         if (line.isEmpty()) return
+
+        if (isHtmlHeading && nonScriptureSectionHeadingRegex.matches(line)) {
+            exitToNonScriptureSection()
+            return
+        }
 
         if (line.length <= 4 && line.all { it == '-' || it == '*' || it == '•' || it == '—' }) return
         if (crossRefPrefixRegex.containsMatchIn(line)) {
@@ -322,8 +443,30 @@ class BibleTextParser(private val translationId: String) {
             return
         }
 
+        // Skip chapter navigation link rows ("1 2 3 4 5 ... 50", "1 | 2 | 3 | 4") with zero letters
+        if (!line.contains('⟦') && line.none { it.isLetter() } && !standaloneNumberRegex.matches(line) &&
+            !chapterColonVerseStandaloneRegex.matches(line)
+        ) {
+            return
+        }
+
         // Skip dramatic speaker labels in Song of Songs ("Young Woman", "Young Man", etc.)
         if (currentBook?.id == 22 && line.lowercase().trimEnd(':') in songSpeakerLabels) {
+            return
+        }
+
+        // While inside a back-matter section (Concordance, Endnotes, Maps, Glossary, etc.),
+        // ignore all text/citations until a genuine HTML book heading begins a new scripture book.
+        if (inBackMatterSection) {
+            if (isHtmlHeading && line.length <= 115) {
+                val bookOnly = BibleCanon.findByFullBookTitle(line)
+                    ?: line.substringBefore(':').substringBefore('—').substringBefore('–').trim()
+                        .takeIf { it.length in 3..60 }
+                        ?.let { BibleCanon.findByFullBookTitle(it) }
+                if (bookOnly != null) {
+                    switchToBook(bookOnly)
+                }
+            }
             return
         }
 
@@ -358,15 +501,11 @@ class BibleTextParser(private val translationId: String) {
                 if (!isHtmlHeading && currentBook?.id == bookOnly.id && currentChapter > 0 && currentVerse > 0) {
                     return
                 }
-                flushCurrentVerse()
-                if (bookOnly.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
-                currentBook = bookOnly
-                currentChapter = if (bookOnly.chapters == 1) 1 else 0
-                currentVerse = 0
-                expectingImplicitVerseOne = (bookOnly.chapters == 1)
-                lastLineWasExplicitRef = false
-                tentativeChapterFrom = 0
-                tentativeVerseFrom = 0
+                // If an HTML/TOC anchor repeats the exact same book while chapter 1+ already has verses, ignore duplicate banner
+                if (isHtmlHeading && currentBook?.id == bookOnly.id && savedVersesInCurrentChapter > 0) {
+                    return
+                }
+                switchToBook(bookOnly)
                 return
             }
 
@@ -382,8 +521,8 @@ class BibleTextParser(private val translationId: String) {
                     val book = if (validNumToken) BibleCanon.findByFullBookTitle(rawBookPart) else null
                     val ch = if (book != null) BibleCanon.parseChapterNumber(rawNumPart) else null
                     if (book != null && ch != null && ch in 1..book.chapters) {
-                        // Guard against PDF running page headers repeating the current chapter
-                        if (!isHtmlHeading && currentBook?.id == book.id && currentChapter == ch && currentVerse > 0) {
+                        // Guard against PDF running page headers or duplicate TOC banners repeating the current chapter
+                        if (currentBook?.id == book.id && currentChapter == ch && (currentVerse > 0 || savedVersesInCurrentChapter > 0)) {
                             return
                         }
                         // Guard against Study Bible intro bullet lines quoting another book's chapter (e.g. "Judges 17")
@@ -392,15 +531,7 @@ class BibleTextParser(private val translationId: String) {
                         ) {
                             return
                         }
-                        flushCurrentVerse()
-                        if (book.id != currentBook?.id) sawMarkedVersesInCurrentBook = false
-                        currentBook = book
-                        currentChapter = ch
-                        currentVerse = 0
-                        expectingImplicitVerseOne = true
-                        lastLineWasExplicitRef = false
-                        tentativeChapterFrom = 0
-                        tentativeVerseFrom = 0
+                        switchToBook(book, ch)
                         return
                     }
                 }
@@ -421,11 +552,13 @@ class BibleTextParser(private val translationId: String) {
         chapterHeadingRegex.matchEntire(line)?.let { m ->
             val ch = BibleCanon.parseChapterNumber(m.groupValues[1])
             if (ch != null && ch in 1..activeBook.chapters) {
-                if (currentChapter == ch && currentVerse > 0) return
+                if (currentChapter == ch && (currentVerse > 0 || savedVersesInCurrentChapter > 0)) return
                 flushCurrentVerse()
                 currentChapter = ch
                 currentVerse = 0
+                savedVersesInCurrentChapter = 0
                 expectingImplicitVerseOne = true
+                currentVerseWasImplicit = false
                 lastLineWasExplicitRef = false
                 tentativeChapterFrom = 0
                 tentativeVerseFrom = 0
@@ -436,26 +569,15 @@ class BibleTextParser(private val translationId: String) {
         // 4. Standalone chapter number ("1", "2", "12")
         standaloneNumberRegex.matchEntire(line)?.let { m ->
             val num = m.groupValues[1].toIntOrNull()
-            if (num != null && num in 1..activeBook.chapters) {
-                if (currentChapter == 0 || num == currentChapter + 1) {
-                    val prevCh = currentChapter
-                    val prevV = currentVerse
-                    flushCurrentVerse()
-                    tentativeChapterFrom = if (prevCh > 0 && prevV > 0) prevCh else 0
-                    tentativeVerseFrom = if (prevCh > 0 && prevV > 0) prevV else 0
-                    currentChapter = num
-                    currentVerse = 0
-                    expectingImplicitVerseOne = true
-                    lastLineWasExplicitRef = false
-                    return
-                }
+            if (num != null) {
+                handleStandaloneNumber(num, activeBook)
             }
             return
         }
 
         // 5. Standalone "Chapter:Verse" on its own line
         chapterColonVerseStandaloneRegex.matchEntire(line)?.let { m ->
-            if (sawMarkedVersesInCurrentBook) {
+            if (markedVerseCountInCurrentBook >= 3) {
                 // Study Bible note heading like "23:6" after inline-marked scripture
                 exitVerseForStudyNote()
                 return
@@ -464,9 +586,11 @@ class BibleTextParser(private val translationId: String) {
             val v = m.groupValues[2].toIntOrNull()
             if (ch != null && v != null && ch in 1..activeBook.chapters && v in 1..176) {
                 flushCurrentVerse()
+                if (ch != currentChapter) savedVersesInCurrentChapter = 0
                 currentChapter = ch
                 currentVerse = v
                 expectingImplicitVerseOne = false
+                currentVerseWasImplicit = false
                 lastLineWasExplicitRef = false
                 tentativeChapterFrom = 0
                 tentativeVerseFrom = 0
@@ -476,8 +600,8 @@ class BibleTextParser(private val translationId: String) {
 
         // 6. One or more "Chapter:Verse text" entries on a line
         if (chapterColonVerseRegex.matches(line)) {
-            if (sawMarkedVersesInCurrentBook && !line.contains('⟦')) {
-                // In Study Bible EPUBs, scripture uses inline markers while Study Notes use "23:6 ..."
+            if (markedVerseCountInCurrentBook >= 3 && !line.contains('⟦')) {
+                // In Study/Reference Bible EPUBs, scripture uses inline markers while Study/Ref Notes use "23:6 ..."
                 exitVerseForStudyNote()
                 return
             }
@@ -495,9 +619,11 @@ class BibleTextParser(private val translationId: String) {
                             continue
                         }
                         flushCurrentVerse()
+                        if (ch != currentChapter) savedVersesInCurrentChapter = 0
                         currentChapter = ch
                         currentVerse = v
                         expectingImplicitVerseOne = false
+                        currentVerseWasImplicit = false
                         lastLineWasExplicitRef = false
                         tentativeChapterFrom = 0
                         tentativeVerseFrom = 0
@@ -516,9 +642,11 @@ class BibleTextParser(private val translationId: String) {
                         return
                     }
                     flushCurrentVerse()
+                    if (ch != currentChapter) savedVersesInCurrentChapter = 0
                     currentChapter = ch
                     currentVerse = v
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     lastLineWasExplicitRef = false
                     tentativeChapterFrom = 0
                     tentativeVerseFrom = 0
@@ -554,7 +682,21 @@ class BibleTextParser(private val translationId: String) {
                     tentativeChapterFrom = 0
                     tentativeVerseFrom = 0
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     lastLineWasExplicitRef = false
+                    feedVerseSegments(body)
+                    return
+                }
+
+                // If an implicit Verse 1 (such as a Psalm superscription "A Psalm of David.") was captured
+                // and now explicit Verse "1 ..." arrives, replace the superscription cleanly!
+                if (v == 1 && currentVerse == 1 && currentVerseWasImplicit) {
+                    currentText.setLength(0)
+                    currentVerseWasImplicit = false
+                    expectingImplicitVerseOne = false
+                    lastLineWasExplicitRef = false
+                    tentativeChapterFrom = 0
+                    tentativeVerseFrom = 0
                     feedVerseSegments(body)
                     return
                 }
@@ -570,7 +712,9 @@ class BibleTextParser(private val translationId: String) {
                     flushCurrentVerse()
                     currentChapter = v
                     currentVerse = 1
+                    savedVersesInCurrentChapter = 0
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     lastLineWasExplicitRef = false
                     tentativeChapterFrom = 0
                     tentativeVerseFrom = 0
@@ -581,12 +725,16 @@ class BibleTextParser(private val translationId: String) {
                 if (isPlausibleVerseNumber(v, activeBook)) {
                     if (currentChapter == 0) {
                         currentChapter = 1
-                    } else if (v == 1 && currentVerse > 1 && currentChapter < activeBook.chapters) {
+                    } else if (v == 1 && currentVerse > 1 && savedVersesInCurrentChapter > 0 && currentChapter < activeBook.chapters) {
+                        flushCurrentVerse()
                         currentChapter += 1
+                        savedVersesInCurrentChapter = 0
+                    } else {
+                        flushCurrentVerse()
                     }
-                    flushCurrentVerse()
                     currentVerse = v
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     lastLineWasExplicitRef = false
                     tentativeChapterFrom = 0
                     tentativeVerseFrom = 0
@@ -601,6 +749,7 @@ class BibleTextParser(private val translationId: String) {
             if (!isLikelySectionHeading(line) && line.length >= 14 && line.any { it.isLowerCase() }) {
                 currentVerse = 1
                 expectingImplicitVerseOne = false
+                currentVerseWasImplicit = true
                 lastLineWasExplicitRef = false
                 tentativeChapterFrom = 0
                 tentativeVerseFrom = 0
@@ -619,19 +768,37 @@ class BibleTextParser(private val translationId: String) {
     private fun isPlausibleVerseNumber(v: Int, book: BibleBook): Boolean {
         if (v !in 1..176) return false
         if (currentVerse == 0) return v <= 3
+        if (v == 1 && currentVerse == 1 && currentVerseWasImplicit) return true
         if (v == 1 && currentChapter < book.chapters) return true
         return v in (currentVerse + 1)..(currentVerse + 3)
     }
 
+    private fun isPureCrossRefList(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty()) return false
+        // e.g. "a Gen. 1:1; John 1:1-3; Heb. 11:3" or "1:1 a John 1:1; Ps. 33:6" or "John 1:1; Col. 1:16"
+        val strippedLead = text
+            .replace(Regex("^(?:\\d{1,3}:\\d{1,3}\\s+)?(?:\\[?[a-z]{1,2}\\]?\\.?\\s+|[*†‡§]\\s+)", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (Regex("^[1-3]?\\s?[A-Za-z]{2,15}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–—]\\d{1,3})?(?:\\s*[;,]\\s*(?:[1-3]?\\s?[A-Za-z.]+\\s+)?\\d{1,3}(?::\\d{1,3})?(?:[-–—]\\d{1,3})?)+\\s*;?$")
+                .matches(strippedLead)
+        ) {
+            return true
+        }
+        return false
+    }
+
     /**
-     * Filters out Study Bible commentary notes and cross-reference footnotes
-     * (e.g. "Ps 32:10;", "Josh", "Hos", "Isa", "(69:16; 86:17; see 18:6)", "Ps 24 The shepherd of Ps 23...").
+     * Filters out Study/Reference Bible commentary notes and cross-reference footnotes
+     * (e.g. "Ps 32:10;", "Josh", "Hos", "Isa", "(69:16; 86:17; see 18:6)", "a John 1:1; Heb. 11:3").
      *
      * Note: Never flags short English words ("He", "to", "in", "Dan", "son.") on normal continuation lines.
      */
     internal fun isStudyNoteOrCrossRef(raw: String, allowSingleWordAbbrev: Boolean = false): Boolean {
         val text = raw.trim()
         if (text.isEmpty()) return false
+
+        if (isPureCrossRefList(text)) return true
 
         // Bare abbreviated book citation as an entire verse/segment ("Josh", "Hos", "Isa", "Ps", "Exod", "Deut")
         if (allowSingleWordAbbrev && text.length <= 12 && !text.contains(' ')) {
@@ -641,9 +808,12 @@ class BibleTextParser(private val translationId: String) {
             }
         }
 
-        // Pure cross-reference line like "Ps 32:10;" or "Ps 26:1-2; 39:1;" or "1 Cor 12:4"
-        if (Regex("^[1-3]?\\s?[A-Za-z]{2,12}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–—]\\d{1,3})?(?:\\s*[;,]\\s*(?:[1-3]?\\s?[A-Za-z.]+\\s+)?\\d{1,3}:\\d{1,3}(?:[-–—]\\d{1,3})?)*\\s*;?$")
-                .matches(text)
+        // Pure cross-reference line like "Ps 32:10;" or "Ps 26:1-2; 39:1;" or "1 Cor 12:4" or "a John 1:1"
+        val strippedLead = text
+            .replace(Regex("^(?:\\d{1,3}:\\d{1,3}\\s+)?(?:\\[?[a-z]{1,2}\\]?\\.?\\s+|[*†‡§]\\s+)", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (Regex("^[1-3]?\\s?[A-Za-z]{2,15}\\.?\\s+\\d{1,3}:\\d{1,3}(?:[-–—]\\d{1,3})?(?:\\s*[;,]\\s*(?:[1-3]?\\s?[A-Za-z.]+\\s+)?\\d{1,3}:\\d{1,3}(?:[-–—]\\d{1,3})?)*\\s*;?$")
+                .matches(strippedLead)
         ) {
             return true
         }
@@ -658,13 +828,13 @@ class BibleTextParser(private val translationId: String) {
             return true
         }
 
-        // Abbreviated commentary citations ("Ps 23", "Ps 24", "Gen 1", "Matt 5", "1 Cor 13")
-        if (Regex("\\b(?:Gen|Exod|Lev|Num|Deut|Josh|Judg|1\\s?Sam|2\\s?Sam|1\\s?Kgs|2\\s?Kgs|1\\s?Chr|2\\s?Chr|Neh|Esth|Ps|Prov|Eccl|Isa|Jer|Lam|Ezek|Hos|Mic|Nah|Hab|Zeph|Zech|Mal|Matt|Mk|Lk|Jn|Rom|1\\s?Cor|2\\s?Cor|Gal|Eph|Phil|Col|1\\s?Thess|2\\s?Thess|1\\s?Tim|2\\s?Tim|Heb|Jas|1\\s?Pet|2\\s?Pet|Rev)\\.?\\s+\\d{1,3}(?:[:\\s]|$)|\\bDan\\.?\\s+\\d{1,3}:\\d{1,3}").containsMatchIn(text)) {
+        // Abbreviated commentary citations ("Ps 23", "Ps 24", "Gen 1", "Matt 5", "1 Cor 13", "John 1:1")
+        if (Regex("\\b(?:Gen|Exod|Lev|Num|Deut|Josh|Judg|1\\s?Sam|2\\s?Sam|1\\s?Sa|2\\s?Sa|1\\s?Kgs|2\\s?Kgs|1\\s?Ki|2\\s?Ki|1\\s?Chr|2\\s?Chr|1\\s?Ch|2\\s?Ch|Neh|Esth|Ps|Psa|Prov|Pro|Eccl|Ecc|Isa|Jer|Lam|Ezek|Hos|Mic|Nah|Hab|Zeph|Hag|Zech|Mal|Matt|Mat|Mk|Lk|Jn|Joh|Rom|1\\s?Cor|2\\s?Cor|1\\s?Co|2\\s?Co|Gal|Eph|Phil|Col|1\\s?Thess|2\\s?Thess|1\\s?Th|2\\s?Th|1\\s?Tim|2\\s?Tim|1\\s?Ti|2\\s?Ti|Tit|Phlm|Phm|Heb|Jas|Jam|1\\s?Pet|2\\s?Pet|1\\s?Pe|2\\s?Pe|1\\s?Jn|2\\s?Jn|3\\s?Jn|Rev)\\.?\\s+\\d{1,3}(?:[:\\s]|$)|\\b(?:Ruth|Ezra|Job|Song|Dan|Joel|Amos|Obad|Jonah|Mark|Luke|John|Acts|Jude|1\\s?John|2\\s?John|3\\s?John)\\.?\\s+\\d{1,3}:\\d{1,3}").containsMatchIn(text)) {
             return true
         }
 
-        // Study Bible textual footnote openings
-        if (Regex("^(?:(?:Hebrew|Greek|Aramaic)\\s+(?:reads|text|literally|word|term|meaning|manuscripts|is|means)|Or\\s+[“\"]|Literally,|Some\\s+manuscripts|Other\\s+manuscripts|See\\s+note\\b|Compare\\s+)").containsMatchIn(text)) {
+        // Study/Reference Bible textual footnote openings
+        if (Regex("^(?:(?:Hebrew|Greek|Aramaic|Lit\\.|Literally|Gr\\.|Heb\\.)\\s+(?:reads|text|literally|word|term|meaning|manuscripts|is|means|[“\"])|Or\\s+[“\"]|Literally,|Lit\\.,|Some\\s+manuscripts|Other\\s+manuscripts|Ancient\\s+manuscripts|See\\s+note\\b|Compare\\s+)").containsMatchIn(text)) {
             return true
         }
 
@@ -690,8 +860,18 @@ class BibleTextParser(private val translationId: String) {
         val matches = inlineVerseMarkerRegex.findAll(line).toList()
         if (matches.isEmpty()) return
 
-        // Ignore chapter navigation grids (e.g. "⟦1⟧ ⟦2⟧ ⟦3⟧ ... ⟦50⟧" with zero words)
-        if (matches.size >= 3 && line.replace(inlineVerseMarkerRegex, "").trim().isEmpty()) {
+        // Ignore chapter navigation grids (e.g. "⟦1⟧ ⟦2⟧ ⟦3⟧ ... ⟦50⟧" or "⟦1⟧ | ⟦2⟧ | ⟦3⟧" with zero letters)
+        val nonMarkerText = line.replace(inlineVerseMarkerRegex, "").trim()
+        if (matches.size >= 2 && nonMarkerText.none { it.isLetter() }) {
+            return
+        }
+
+        // A line containing ONLY a single marker ("⟦1⟧", "⟦2⟧") with no text on the line
+        // behaves like a standalone chapter number (and never corrupts verse numbers across vertical nav grids)
+        if (matches.size == 1 && nonMarkerText.isEmpty()) {
+            val activeBook = currentBook ?: return
+            val num = matches[0].groupValues[1].toIntOrNull() ?: return
+            handleStandaloneNumber(num, activeBook)
             return
         }
 
@@ -704,6 +884,7 @@ class BibleTextParser(private val translationId: String) {
                 if (firstMarkerNum == 2 || firstMarkerNum == 3) {
                     currentVerse = 1
                     expectingImplicitVerseOne = false
+                    currentVerseWasImplicit = false
                     appendToCurrent(beforeFirst)
                 }
             }
@@ -740,10 +921,12 @@ class BibleTextParser(private val translationId: String) {
 
             if (isCalibreChapterDropCap) {
                 flushCurrentVerse()
-                sawMarkedVersesInCurrentBook = true
+                markedVerseCountInCurrentBook += 1
                 currentChapter = vNum
                 currentVerse = 0
+                savedVersesInCurrentChapter = 0
                 expectingImplicitVerseOne = true
+                currentVerseWasImplicit = false
                 if (segText.isNotEmpty()) {
                     currentVerse = 1
                     expectingImplicitVerseOne = false
@@ -759,13 +942,28 @@ class BibleTextParser(private val translationId: String) {
                 val oldKey = (activeBook.id.toLong() shl 20) or (currentChapter.toLong() shl 10) or currentVerse.toLong()
                 val promoted = verseMap.remove(oldKey)
                 currentChapter += 1
+                savedVersesInCurrentChapter = 0
                 if (promoted != null) {
                     val newKey = (activeBook.id.toLong() shl 20) or (currentChapter.toLong() shl 10) or 1L
                     verseMap[newKey] = promoted.copy(chapter = currentChapter, verse = 1)
+                    savedVersesInCurrentChapter = 1
                 }
                 currentVerse = 2
                 expectingImplicitVerseOne = false
-                sawMarkedVersesInCurrentBook = true
+                currentVerseWasImplicit = false
+                markedVerseCountInCurrentBook += 1
+                if (segText.isNotEmpty()) {
+                    appendToCurrent(segText)
+                }
+                continue
+            }
+
+            // If an implicit Verse 1 (like a Psalm superscription) was captured and explicit ⟦1⟧ arrives, replace it!
+            if (vNum == 1 && currentVerse == 1 && currentVerseWasImplicit) {
+                currentText.setLength(0)
+                currentVerseWasImplicit = false
+                expectingImplicitVerseOne = false
+                markedVerseCountInCurrentBook += 1
                 if (segText.isNotEmpty()) {
                     appendToCurrent(segText)
                 }
@@ -779,15 +977,17 @@ class BibleTextParser(private val translationId: String) {
                 continue
             }
 
-            if (vNum == 1 && currentVerse > 1 && currentChapter < activeBook.chapters) {
+            if (vNum == 1 && currentVerse > 1 && savedVersesInCurrentChapter > 0 && currentChapter < activeBook.chapters) {
                 flushCurrentVerse()
                 currentChapter += 1
+                savedVersesInCurrentChapter = 0
             } else {
                 flushCurrentVerse()
             }
-            sawMarkedVersesInCurrentBook = true
+            markedVerseCountInCurrentBook += 1
             currentVerse = vNum
             expectingImplicitVerseOne = false
+            currentVerseWasImplicit = false
             if (segText.isNotEmpty()) {
                 appendToCurrent(segText)
             }
@@ -813,6 +1013,7 @@ class BibleTextParser(private val translationId: String) {
                 if (before.isNotEmpty()) appendToCurrent(before)
                 flushCurrentVerse()
                 currentVerse = candidateVerse
+                currentVerseWasImplicit = false
                 cursor = m.range.last + 1
             }
         }
@@ -850,10 +1051,12 @@ class BibleTextParser(private val translationId: String) {
                         verse = currentVerse,
                         text = body
                     )
+                    savedVersesInCurrentChapter += 1
                 }
             }
         }
         currentText.setLength(0)
+        currentVerseWasImplicit = false
     }
 
     fun finish(): List<BibleVerse> {
