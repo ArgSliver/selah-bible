@@ -358,6 +358,24 @@ fun PlansScreen(
                             }
                         }
 
+                        if (!day.dayTitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = day.dayTitle,
+                                color = palette.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (!day.dayReflection.isNullOrBlank()) {
+                            Text(
+                                text = day.dayReflection,
+                                color = palette.textSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                        }
+
                         Spacer(Modifier.height(8.dp))
 
                         day.assignments.forEach { assignment ->

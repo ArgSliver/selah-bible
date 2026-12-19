@@ -130,7 +130,10 @@ data class UserSettings(
     val widgetTheme: WidgetThemeChoice = WidgetThemeChoice.AMOLED,
     val widgetFontSize: WidgetFontSize = WidgetFontSize.MEDIUM,
     val widgetShowStreak: Boolean = true,
-    val favoritesWidgetIndex: Int = 0
+    val favoritesWidgetIndex: Int = 0,
+    // Seasonal & Holiday Experience (Visuals only appear on holidays; Testing Lab simulation override)
+    val seasonalVisualsEnabled: Boolean = true,
+    val debugSimulatedHoliday: String = ""
 )
 
 class SettingsStore(context: Context) {
@@ -216,7 +219,9 @@ class SettingsStore(context: Context) {
             widgetTheme = WidgetThemeChoice.fromId(prefs.getString("widget_theme", "amoled") ?: "amoled"),
             widgetFontSize = WidgetFontSize.fromId(prefs.getString("widget_font_size", "medium") ?: "medium"),
             widgetShowStreak = prefs.getBoolean("widget_show_streak", true),
-            favoritesWidgetIndex = prefs.getInt("fav_widget_index", 0)
+            favoritesWidgetIndex = prefs.getInt("fav_widget_index", 0),
+            seasonalVisualsEnabled = prefs.getBoolean("seasonal_visuals_enabled", true),
+            debugSimulatedHoliday = prefs.getString("debug_simulated_holiday", "") ?: ""
         )
     }
 
@@ -272,6 +277,8 @@ class SettingsStore(context: Context) {
             putString("widget_font_size", updated.widgetFontSize.id)
             putBoolean("widget_show_streak", updated.widgetShowStreak)
             putInt("fav_widget_index", updated.favoritesWidgetIndex)
+            putBoolean("seasonal_visuals_enabled", updated.seasonalVisualsEnabled)
+            putString("debug_simulated_holiday", updated.debugSimulatedHoliday)
             apply()
         }
     }

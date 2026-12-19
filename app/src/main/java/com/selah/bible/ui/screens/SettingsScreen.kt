@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.outlined.FontDownload
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.AlertDialog
@@ -55,6 +57,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +83,7 @@ import com.selah.bible.data.ImportProgress
 import com.selah.bible.data.MarginPreset
 import com.selah.bible.data.ReadingLayoutMode
 import com.selah.bible.data.ReadingPlanCatalog
+import com.selah.bible.data.SeasonalCalendar
 import com.selah.bible.data.TextAlignmentChoice
 import com.selah.bible.data.Translation
 import com.selah.bible.data.UserSettings
@@ -117,13 +122,17 @@ fun SettingsScreen(
     onUpdateReminderTime: (hour: Int, minute: Int) -> Unit,
     onRefreshWidgets: () -> Unit,
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit
+    onImportBackup: () -> Unit,
+    onOpenSecretTestingLab: () -> Unit
 ) {
     val palette = LocalSelahPalette.current
     val context = LocalContext.current
     val previewFont = SelahThemeCatalog.rememberActiveFontFamily(settings)
     var coverageTarget by remember { mutableStateOf<Translation?>(null) }
     var renameTarget by remember { mutableStateOf<Translation?>(null) }
+    val activeHoliday = SeasonalCalendar.activeHoliday(settings)
+    var secretTapCount by remember { mutableIntStateOf(0) }
+    var lastSecretTapMs by remember { mutableLongStateOf(0L) }
 
     LazyColumn(
         modifier = Modifier
@@ -1277,7 +1286,69 @@ fun SettingsScreen(
             }
         }
 
-        item { Spacer(Modifier.height(20.dp)) }
+        // Seasonal Visuals Card — ONLY visible on an active holiday (e.g. Christmas snowfall)
+        if (activeHoliday != null) {
+            item {
+                SelahCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = Color(activeHoliday.accentHex),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        SectionLabel("${activeHoliday.displayName} Visuals")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    SettingToggleRow(
+                        title = activeHoliday.visualLabel,
+                        subtitle = "Subtle festive overlay for ${activeHoliday.displayName} (only active on the holiday)",
+                        checked = settings.seasonalVisualsEnabled
+                    ) { enabled ->
+                        onUpdateSettings { it.copy(seasonalVisualsEnabled = enabled) }
+                    }
+                }
+            }
+        }
+
+        // Discreet bottom-right icon (tap 5 times to open Secret Feature Testing Lab)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (now - lastSecretTapMs > 2500L) {
+                                secretTapCount = 1
+                            } else {
+                                secretTapCount += 1
+                            }
+                            lastSecretTapMs = now
+                            if (secretTapCount >= 5) {
+                                secretTapCount = 0
+                                onOpenSecretTestingLab()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Science,
+                        contentDescription = "Selah Lab",
+                        tint = palette.textSecondary.copy(alpha = 0.34f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 
     coverageTarget?.let { tr ->

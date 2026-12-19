@@ -89,7 +89,9 @@ data class ChapterAssignment(
 
 data class ReadingPlanDay(
     val dayNumber: Int, // 1..totalDays
-    val assignments: List<ChapterAssignment>
+    val assignments: List<ChapterAssignment>,
+    val dayTitle: String? = null,
+    val dayReflection: String? = null
 )
 
 data class ReadingPlan(

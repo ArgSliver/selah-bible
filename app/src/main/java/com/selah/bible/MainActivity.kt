@@ -44,6 +44,8 @@ import com.selah.bible.data.BibleVerse
 import com.selah.bible.data.CustomFontManager
 import com.selah.bible.data.ImportProgress
 import com.selah.bible.data.ReadingPlanCatalog
+import com.selah.bible.data.SeasonalCalendar
+import com.selah.bible.data.SelahHoliday
 import com.selah.bible.data.SettingsStore
 import com.selah.bible.data.StarterKjvData
 import com.selah.bible.data.Translation
@@ -52,11 +54,15 @@ import com.selah.bible.data.importer.BibleTextParser
 import com.selah.bible.data.importer.EpubImporter
 import com.selah.bible.data.importer.PdfImporter
 import com.selah.bible.data.importer.SqliteImporter
+import com.selah.bible.notify.ReminderReceiver
 import com.selah.bible.notify.ReminderScheduler
+import com.selah.bible.ui.components.HolidayDevotionalSheet
+import com.selah.bible.ui.components.SeasonalAmbientOverlay
 import com.selah.bible.ui.screens.HomeScreen
 import com.selah.bible.ui.screens.PlansScreen
 import com.selah.bible.ui.screens.ReaderScreen
 import com.selah.bible.ui.screens.SearchLibraryScreen
+import com.selah.bible.ui.screens.SecretTestingSheet
 import com.selah.bible.ui.screens.SettingsScreen
 import com.selah.bible.ui.theme.LocalSelahPalette
 import com.selah.bible.ui.theme.SelahTheme
@@ -521,6 +527,9 @@ class MainActivity : ComponentActivity() {
         return uri.lastPathSegment
     }
 
+    private var holidayModalTarget by mutableStateOf<SelahHoliday?>(null)
+    private var showSecretTestingSheet by mutableStateOf(false)
+
     @Composable
     private fun SelahRootContent(settings: com.selah.bible.data.UserSettings) {
         val palette = LocalSelahPalette.current
@@ -528,6 +537,9 @@ class MainActivity : ComponentActivity() {
         val tick = refreshTick
 
         val translations = db.getTranslations()
+        val activeTranslation = translations.find { it.id == settings.activeTranslationId } ?: translations.firstOrNull()
+        val activeTranslationCode = activeTranslation?.code ?: StarterKjvData.TRANSLATION_CODE
+        val activeHoliday = SeasonalCalendar.activeHoliday(settings)
         val votd = votdEngine.getTodayVotd(forceNew = false)
         val isVotdFav = db.isFavorite(votd.bookId, votd.chapter, votd.startVerse)
         val streak = db.getStreakStats()
@@ -543,316 +555,429 @@ class MainActivity : ComponentActivity() {
             WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
         }
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = palette.background,
-            bottomBar = {
-                NavigationBar(
-                    containerColor = palette.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    val items = listOf(
-                        NavTab.HOME to Icons.Outlined.Home,
-                        NavTab.READER to Icons.Outlined.AutoStories,
-                        NavTab.PLANS to Icons.Outlined.CalendarMonth,
-                        NavTab.LIBRARY to Icons.Outlined.Search,
-                        NavTab.SETTINGS to Icons.Outlined.Tune
-                    )
-                    items.forEach { (tab, icon) ->
-                        val selected = currentTab == tab
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { currentTab = tab },
-                            icon = { Icon(icon, contentDescription = tab.label) },
-                            label = if (settings.showNavLabels) {
-                                { Text(tab.label, fontSize = 11.sp) }
-                            } else null,
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = palette.accent,
-                                selectedTextColor = palette.accent,
-                                unselectedIconColor = palette.textSecondary,
-                                unselectedTextColor = palette.textSecondary,
-                                indicatorColor = palette.accent.copy(alpha = 0.14f)
-                            )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = palette.background,
+                bottomBar = {
+                    NavigationBar(
+                        containerColor = palette.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        val items = listOf(
+                            NavTab.HOME to Icons.Outlined.Home,
+                            NavTab.READER to Icons.Outlined.AutoStories,
+                            NavTab.PLANS to Icons.Outlined.CalendarMonth,
+                            NavTab.LIBRARY to Icons.Outlined.Search,
+                            NavTab.SETTINGS to Icons.Outlined.Tune
                         )
+                        items.forEach { (tab, icon) ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(icon, contentDescription = tab.label) },
+                                label = if (settings.showNavLabels) {
+                                    { Text(tab.label, fontSize = 11.sp) }
+                                } else null,
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = palette.accent,
+                                    selectedTextColor = palette.accent,
+                                    unselectedIconColor = palette.textSecondary,
+                                    unselectedTextColor = palette.textSecondary,
+                                    indicatorColor = palette.accent.copy(alpha = 0.14f)
+                                )
+                            )
+                        }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                // Keep tick referenced cleanly so DB mutations refresh screens immediately
-                val _sync = tick
-                when (currentTab) {
-                    NavTab.HOME -> HomeScreen(
-                        settings = settings,
-                        votd = votd,
-                        isVotdFavorite = isVotdFav,
-                        streak = streak,
-                        activePlan = activePlan,
-                        planCompletedKeys = completedPlanKeys,
-                        translations = translations,
-                        onRefreshVotd = {
-                            votdEngine.getTodayVotd(forceNew = true)
-                            refreshTick++
-                            WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
-                        },
-                        onToggleVotdFavorite = {
-                            db.toggleFavorite(
-                                BibleVerse(
-                                    translationId = settings.activeTranslationId,
-                                    bookId = votd.bookId,
-                                    chapter = votd.chapter,
-                                    verse = votd.startVerse,
-                                    text = votd.text
-                                )
-                            )
-                            refreshTick++
-                            WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
-                        },
-                        onOpenReader = { b, c, v ->
-                            readerBookId = b
-                            readerChapter = c
-                            readerFocusVerse = v
-                            settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
-                            currentTab = NavTab.READER
-                        },
-                        onMarkTodayRead = {
-                            db.recordReadingActivity(1)
-                            refreshTick++
-                            WidgetUpdater.updateVotdWidgets(this@MainActivity)
-                        },
-                        onOpenPlans = { currentTab = NavTab.PLANS },
-                        onOpenImport = { currentTab = NavTab.SETTINGS },
-                        onQuickToggleTheme = {
-                            settingsStore.update { cur ->
-                                val nextTheme = if (palette.isDark) "warm_paper" else "amoled_black"
-                                cur.copy(
-                                    followSystemTheme = false,
-                                    themeId = nextTheme,
-                                    accentOverrideId = "default"
-                                )
-                            }
-                        }
-                    )
-
-                    NavTab.READER -> {
-                        val verses = db.getChapterVerses(settings.activeTranslationId, readerBookId, readerChapter)
-                        val favsInCh = db.getFavoriteVersesInChapter(readerBookId, readerChapter)
-                        val hlInCh = db.getChapterHighlights(readerBookId, readerChapter)
-                        val notesInCh = db.getChapterNotes(readerBookId, readerChapter)
-                        val coverage = db.getBookCoverage(settings.activeTranslationId)
-                        val bookChapterCounts = coverage.associate { it.book.id to it.chaptersLoaded }
-                        val availBooks = coverage.filter { it.chaptersLoaded > 0 }.map { it.book.id }.toSet()
-                        val chKey = "$readerBookId:$readerChapter"
-
-                        ReaderScreen(
-                            bookId = readerBookId,
-                            chapter = readerChapter,
-                            focusVerse = readerFocusVerse,
-                            verses = verses,
-                            favoritesInChapter = favsInCh,
-                            highlightsInChapter = hlInCh,
-                            notesInChapter = notesInCh,
-                            availableBookIds = availBooks,
-                            bookChapterCounts = bookChapterCounts,
-                            availableChaptersForBook = { b -> db.getAvailableChaptersForBook(settings.activeTranslationId, b) },
-                            translations = translations,
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    // Keep tick referenced cleanly so DB mutations refresh screens immediately
+                    val _sync = tick
+                    when (currentTab) {
+                        NavTab.HOME -> HomeScreen(
                             settings = settings,
-                            isChapterCompletedInPlan = settings.hasStartedPlan && chKey in completedPlanKeys,
-                            onNavigateChapter = { b, c ->
+                            votd = votd,
+                            isVotdFavorite = isVotdFav,
+                            streak = streak,
+                            activePlan = activePlan,
+                            planCompletedKeys = completedPlanKeys,
+                            translations = translations,
+                            onRefreshVotd = {
+                                votdEngine.getTodayVotd(forceNew = true)
+                                refreshTick++
+                                WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
+                            },
+                            onToggleVotdFavorite = {
+                                db.toggleFavorite(
+                                    BibleVerse(
+                                        translationId = settings.activeTranslationId,
+                                        bookId = votd.bookId,
+                                        chapter = votd.chapter,
+                                        verse = votd.startVerse,
+                                        text = votd.text
+                                    )
+                                )
+                                refreshTick++
+                                WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
+                            },
+                            onOpenReader = { b, c, v ->
+                                readerBookId = b
+                                readerChapter = c
+                                readerFocusVerse = v
+                                settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
+                                currentTab = NavTab.READER
+                            },
+                            onMarkTodayRead = {
+                                db.recordReadingActivity(1)
+                                refreshTick++
+                                WidgetUpdater.updateVotdWidgets(this@MainActivity)
+                            },
+                            onOpenPlans = { currentTab = NavTab.PLANS },
+                            onOpenChristmasChallenge = {
+                                settingsStore.update { it.copy(activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT) }
+                                currentTab = NavTab.PLANS
+                            },
+                            onOpenHolidayDevotional = { holiday -> holidayModalTarget = holiday },
+                            onToggleSeasonalVisuals = { enabled ->
+                                settingsStore.update { it.copy(seasonalVisualsEnabled = enabled) }
+                            },
+                            onResetSimulatedDate = {
+                                settingsStore.update { it.copy(debugSimulatedHoliday = SeasonalCalendar.SIM_AUTO) }
+                                votdEngine.getTodayVotd(forceNew = false)
+                                refreshTick++
+                                WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
+                            },
+                            onOpenImport = { currentTab = NavTab.SETTINGS },
+                            onQuickToggleTheme = {
+                                settingsStore.update { cur ->
+                                    val nextTheme = if (palette.isDark) "warm_paper" else "amoled_black"
+                                    cur.copy(
+                                        followSystemTheme = false,
+                                        themeId = nextTheme,
+                                        accentOverrideId = "default"
+                                    )
+                                }
+                            }
+                        )
+
+                        NavTab.READER -> {
+                            val verses = db.getChapterVerses(settings.activeTranslationId, readerBookId, readerChapter)
+                            val favsInCh = db.getFavoriteVersesInChapter(readerBookId, readerChapter)
+                            val hlInCh = db.getChapterHighlights(readerBookId, readerChapter)
+                            val notesInCh = db.getChapterNotes(readerBookId, readerChapter)
+                            val coverage = db.getBookCoverage(settings.activeTranslationId)
+                            val bookChapterCounts = coverage.associate { it.book.id to it.chaptersLoaded }
+                            val availBooks = coverage.filter { it.chaptersLoaded > 0 }.map { it.book.id }.toSet()
+                            val chKey = "$readerBookId:$readerChapter"
+
+                            ReaderScreen(
+                                bookId = readerBookId,
+                                chapter = readerChapter,
+                                focusVerse = readerFocusVerse,
+                                verses = verses,
+                                favoritesInChapter = favsInCh,
+                                highlightsInChapter = hlInCh,
+                                notesInChapter = notesInCh,
+                                availableBookIds = availBooks,
+                                bookChapterCounts = bookChapterCounts,
+                                availableChaptersForBook = { b -> db.getAvailableChaptersForBook(settings.activeTranslationId, b) },
+                                translations = translations,
+                                settings = settings,
+                                isChapterCompletedInPlan = settings.hasStartedPlan && chKey in completedPlanKeys,
+                                onNavigateChapter = { b, c ->
+                                    readerBookId = b
+                                    readerChapter = c
+                                    readerFocusVerse = null
+                                    settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
+                                },
+                                onSelectTranslation = { id ->
+                                    settingsStore.update { it.copy(activeTranslationId = id) }
+                                    WidgetUpdater.updateAllWidgets(this@MainActivity)
+                                },
+                                onToggleFavorite = { verse ->
+                                    db.toggleFavorite(verse)
+                                    refreshTick++
+                                    WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
+                                },
+                                onSetHighlight = { verse, colorKey ->
+                                    db.setHighlight(verse.bookId, verse.chapter, verse.verse, colorKey)
+                                    refreshTick++
+                                },
+                                onSaveNote = { verse, note ->
+                                    db.saveNote(verse.bookId, verse.chapter, verse.verse, note)
+                                    refreshTick++
+                                },
+                                onCompareVerse = { verse ->
+                                    db.compareVerseAcrossTranslations(verse.bookId, verse.chapter, verse.verse)
+                                },
+                                onMarkChapterRead = { b, c ->
+                                    db.recordReadingActivity(1)
+                                    if (settings.hasStartedPlan) {
+                                        db.setPlanChapterCompleted(activePlan.id, "$b:$c", true)
+                                    }
+                                    refreshTick++
+                                    WidgetUpdater.updateVotdWidgets(this@MainActivity)
+                                },
+                                onUpdateSettings = { transform -> settingsStore.update(transform) },
+                                onOpenImport = { currentTab = NavTab.SETTINGS }
+                            )
+                        }
+
+                        NavTab.PLANS -> PlansScreen(
+                            settings = settings,
+                            activePlan = activePlan,
+                            completedKeys = completedPlanKeys,
+                            onStartPlan = { planId ->
+                                settingsStore.update {
+                                    it.copy(
+                                        activePlanId = planId,
+                                        hasStartedPlan = true,
+                                        planStartEpochDay = LocalDate.now().toEpochDay()
+                                    )
+                                }
+                                ReminderScheduler.syncSchedule(this@MainActivity)
+                                refreshTick++
+                            },
+                            onStopPlan = {
+                                settingsStore.update {
+                                    it.copy(
+                                        hasStartedPlan = false,
+                                        notifyReadingChallenge = false
+                                    )
+                                }
+                                ReminderScheduler.syncSchedule(this@MainActivity)
+                                refreshTick++
+                            },
+                            onSelectPlan = { planId ->
+                                settingsStore.update { it.copy(activePlanId = planId) }
+                                ReminderScheduler.syncSchedule(this@MainActivity)
+                                refreshTick++
+                            },
+                            onToggleChapterDone = { planId, chKey, completed ->
+                                db.setPlanChapterCompleted(planId, chKey, completed)
+                                refreshTick++
+                                WidgetUpdater.updateVotdWidgets(this@MainActivity)
+                            },
+                            onResetPlan = { planId ->
+                                db.resetPlan(planId)
+                                settingsStore.update {
+                                    it.copy(
+                                        hasStartedPlan = true,
+                                        planStartEpochDay = LocalDate.now().toEpochDay()
+                                    )
+                                }
+                                ReminderScheduler.syncSchedule(this@MainActivity)
+                                refreshTick++
+                            },
+                            onOpenChapter = { b, c ->
                                 readerBookId = b
                                 readerChapter = c
                                 readerFocusVerse = null
                                 settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
+                                currentTab = NavTab.READER
+                            }
+                        )
+
+                        NavTab.LIBRARY -> SearchLibraryScreen(
+                            settings = settings,
+                            favorites = db.getFavorites(),
+                            highlights = db.getAllHighlights(),
+                            notes = db.getAllNotes(),
+                            onSearch = { q, t -> db.searchVerses(settings.activeTranslationId, q, t) },
+                            onLoadVerseText = { b, c, v -> db.getPassageText(settings.activeTranslationId, b, c, v, v) },
+                            onRemoveFavorite = { fav ->
+                                db.removeFavorite(fav.bookId, fav.chapter, fav.verse)
+                                refreshTick++
+                                WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
                             },
+                            onOpenVerse = { b, c, v ->
+                                readerBookId = b
+                                readerChapter = c
+                                readerFocusVerse = v
+                                settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
+                                currentTab = NavTab.READER
+                            }
+                        )
+
+                        NavTab.SETTINGS -> SettingsScreen(
+                            settings = settings,
+                            translations = translations,
+                            customFonts = CustomFontManager.listCustomFonts(this@MainActivity),
+                            importProgress = importProgress,
+                            importStatusMessage = importStatusMessage,
                             onSelectTranslation = { id ->
                                 settingsStore.update { it.copy(activeTranslationId = id) }
                                 WidgetUpdater.updateAllWidgets(this@MainActivity)
                             },
-                            onToggleFavorite = { verse ->
-                                db.toggleFavorite(verse)
-                                refreshTick++
-                                WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
-                            },
-                            onSetHighlight = { verse, colorKey ->
-                                db.setHighlight(verse.bookId, verse.chapter, verse.verse, colorKey)
-                                refreshTick++
-                            },
-                            onSaveNote = { verse, note ->
-                                db.saveNote(verse.bookId, verse.chapter, verse.verse, note)
-                                refreshTick++
-                            },
-                            onCompareVerse = { verse ->
-                                db.compareVerseAcrossTranslations(verse.bookId, verse.chapter, verse.verse)
-                            },
-                            onMarkChapterRead = { b, c ->
-                                db.recordReadingActivity(1)
-                                if (settings.hasStartedPlan) {
-                                    db.setPlanChapterCompleted(activePlan.id, "$b:$c", true)
+                            onDeleteTranslation = { id ->
+                                db.deleteTranslation(id)
+                                val remaining = db.getTranslations()
+                                if (settings.activeTranslationId == id) {
+                                    val nextId = remaining.firstOrNull()?.id ?: StarterKjvData.TRANSLATION_ID
+                                    settingsStore.update { it.copy(activeTranslationId = nextId) }
                                 }
                                 refreshTick++
-                                WidgetUpdater.updateVotdWidgets(this@MainActivity)
+                                WidgetUpdater.updateAllWidgets(this@MainActivity)
+                            },
+                            onRenameTranslation = { id, code, name ->
+                                db.renameTranslation(id, code, name)
+                                refreshTick++
+                                WidgetUpdater.updateAllWidgets(this@MainActivity)
+                            },
+                            onRestoreStarterKjv = {
+                                db.restoreStarterKjv()
+                                settingsStore.update { it.copy(activeTranslationId = StarterKjvData.TRANSLATION_ID) }
+                                refreshTick++
+                                WidgetUpdater.updateAllWidgets(this@MainActivity)
+                            },
+                            onLoadBookCoverage = { trId -> db.getBookCoverage(trId) },
+                            onPickMultipleFiles = { target ->
+                                pendingMergeTarget = target
+                                multiFilePicker.launch(arrayOf("*/*"))
+                            },
+                            onPickEpub = {
+                                epubPicker.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
+                            },
+                            onPickPdf = {
+                                pdfPicker.launch(arrayOf("application/pdf", "*/*"))
+                            },
+                            onPickSqlite = {
+                                sqlitePicker.launch(arrayOf("application/x-sqlite3", "application/octet-stream", "*/*"))
+                            },
+                            onPickCustomFont = {
+                                fontPicker.launch(arrayOf("*/*"))
+                            },
+                            onDeleteCustomFont = { fileName ->
+                                CustomFontManager.deleteFont(this@MainActivity, fileName)
+                                if (settings.customFontFileName == fileName) {
+                                    settingsStore.update { it.copy(customFontFileName = null) }
+                                }
+                                refreshTick++
                             },
                             onUpdateSettings = { transform -> settingsStore.update(transform) },
-                            onOpenImport = { currentTab = NavTab.SETTINGS }
+                            onToggleDailyStreakNotif = { enabled -> handleToggleNotification("daily", enabled) },
+                            onToggleChallengeNotif = { enabled -> handleToggleNotification("challenge", enabled) },
+                            onUpdateReminderTime = { h, m ->
+                                settingsStore.update { it.copy(reminderHour = h, reminderMinute = m) }
+                                ReminderScheduler.syncSchedule(this@MainActivity)
+                            },
+                            onRefreshWidgets = {
+                                WidgetUpdater.updateAllWidgets(this@MainActivity)
+                                Toast.makeText(this@MainActivity, "Home screen widgets synced!", Toast.LENGTH_SHORT).show()
+                            },
+                            onExportBackup = {
+                                backupExportLauncher.launch("selah_bible_backup.json")
+                            },
+                            onImportBackup = {
+                                backupImportLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            onOpenSecretTestingLab = {
+                                showSecretTestingSheet = true
+                            }
                         )
                     }
-
-                    NavTab.PLANS -> PlansScreen(
-                        settings = settings,
-                        activePlan = activePlan,
-                        completedKeys = completedPlanKeys,
-                        onStartPlan = { planId ->
-                            settingsStore.update {
-                                it.copy(
-                                    activePlanId = planId,
-                                    hasStartedPlan = true,
-                                    planStartEpochDay = LocalDate.now().toEpochDay()
-                                )
-                            }
-                            ReminderScheduler.syncSchedule(this@MainActivity)
-                            refreshTick++
-                        },
-                        onStopPlan = {
-                            settingsStore.update {
-                                it.copy(
-                                    hasStartedPlan = false,
-                                    notifyReadingChallenge = false
-                                )
-                            }
-                            ReminderScheduler.syncSchedule(this@MainActivity)
-                            refreshTick++
-                        },
-                        onSelectPlan = { planId ->
-                            settingsStore.update { it.copy(activePlanId = planId) }
-                            ReminderScheduler.syncSchedule(this@MainActivity)
-                            refreshTick++
-                        },
-                        onToggleChapterDone = { planId, chKey, completed ->
-                            db.setPlanChapterCompleted(planId, chKey, completed)
-                            refreshTick++
-                            WidgetUpdater.updateVotdWidgets(this@MainActivity)
-                        },
-                        onResetPlan = { planId ->
-                            db.resetPlan(planId)
-                            settingsStore.update {
-                                it.copy(
-                                    hasStartedPlan = true,
-                                    planStartEpochDay = LocalDate.now().toEpochDay()
-                                )
-                            }
-                            ReminderScheduler.syncSchedule(this@MainActivity)
-                            refreshTick++
-                        },
-                        onOpenChapter = { b, c ->
-                            readerBookId = b
-                            readerChapter = c
-                            readerFocusVerse = null
-                            settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
-                            currentTab = NavTab.READER
-                        }
-                    )
-
-                    NavTab.LIBRARY -> SearchLibraryScreen(
-                        settings = settings,
-                        favorites = db.getFavorites(),
-                        highlights = db.getAllHighlights(),
-                        notes = db.getAllNotes(),
-                        onSearch = { q, t -> db.searchVerses(settings.activeTranslationId, q, t) },
-                        onLoadVerseText = { b, c, v -> db.getPassageText(settings.activeTranslationId, b, c, v, v) },
-                        onRemoveFavorite = { fav ->
-                            db.removeFavorite(fav.bookId, fav.chapter, fav.verse)
-                            refreshTick++
-                            WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
-                        },
-                        onOpenVerse = { b, c, v ->
-                            readerBookId = b
-                            readerChapter = c
-                            readerFocusVerse = v
-                            settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
-                            currentTab = NavTab.READER
-                        }
-                    )
-
-                    NavTab.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        translations = translations,
-                        customFonts = CustomFontManager.listCustomFonts(this@MainActivity),
-                        importProgress = importProgress,
-                        importStatusMessage = importStatusMessage,
-                        onSelectTranslation = { id ->
-                            settingsStore.update { it.copy(activeTranslationId = id) }
-                            WidgetUpdater.updateAllWidgets(this@MainActivity)
-                        },
-                        onDeleteTranslation = { id ->
-                            db.deleteTranslation(id)
-                            val remaining = db.getTranslations()
-                            if (settings.activeTranslationId == id) {
-                                val nextId = remaining.firstOrNull()?.id ?: StarterKjvData.TRANSLATION_ID
-                                settingsStore.update { it.copy(activeTranslationId = nextId) }
-                            }
-                            refreshTick++
-                            WidgetUpdater.updateAllWidgets(this@MainActivity)
-                        },
-                        onRenameTranslation = { id, code, name ->
-                            db.renameTranslation(id, code, name)
-                            refreshTick++
-                            WidgetUpdater.updateAllWidgets(this@MainActivity)
-                        },
-                        onRestoreStarterKjv = {
-                            db.restoreStarterKjv()
-                            settingsStore.update { it.copy(activeTranslationId = StarterKjvData.TRANSLATION_ID) }
-                            refreshTick++
-                            WidgetUpdater.updateAllWidgets(this@MainActivity)
-                        },
-                        onLoadBookCoverage = { trId -> db.getBookCoverage(trId) },
-                        onPickMultipleFiles = { target ->
-                            pendingMergeTarget = target
-                            multiFilePicker.launch(arrayOf("*/*"))
-                        },
-                        onPickEpub = {
-                            epubPicker.launch(arrayOf("application/epub+zip", "application/octet-stream", "*/*"))
-                        },
-                        onPickPdf = {
-                            pdfPicker.launch(arrayOf("application/pdf", "*/*"))
-                        },
-                        onPickSqlite = {
-                            sqlitePicker.launch(arrayOf("application/x-sqlite3", "application/octet-stream", "*/*"))
-                        },
-                        onPickCustomFont = {
-                            fontPicker.launch(arrayOf("*/*"))
-                        },
-                        onDeleteCustomFont = { fileName ->
-                            CustomFontManager.deleteFont(this@MainActivity, fileName)
-                            if (settings.customFontFileName == fileName) {
-                                settingsStore.update { it.copy(customFontFileName = null) }
-                            }
-                            refreshTick++
-                        },
-                        onUpdateSettings = { transform -> settingsStore.update(transform) },
-                        onToggleDailyStreakNotif = { enabled -> handleToggleNotification("daily", enabled) },
-                        onToggleChallengeNotif = { enabled -> handleToggleNotification("challenge", enabled) },
-                        onUpdateReminderTime = { h, m ->
-                            settingsStore.update { it.copy(reminderHour = h, reminderMinute = m) }
-                            ReminderScheduler.syncSchedule(this@MainActivity)
-                        },
-                        onRefreshWidgets = {
-                            WidgetUpdater.updateAllWidgets(this@MainActivity)
-                            Toast.makeText(this@MainActivity, "Home screen widgets synced!", Toast.LENGTH_SHORT).show()
-                        },
-                        onExportBackup = {
-                            backupExportLauncher.launch("selah_bible_backup.json")
-                        },
-                        onImportBackup = {
-                            backupImportLauncher.launch(arrayOf("application/json", "*/*"))
-                        }
-                    )
                 }
             }
+
+            // Lightweight, battery-friendly seasonal ambient overlay (ONLY active on holidays when toggled on)
+            SeasonalAmbientOverlay(
+                holiday = activeHoliday,
+                enabled = settings.seasonalVisualsEnabled
+            )
+        }
+
+        // Holiday Devotional Modal (Thanksgiving, Christmas, Palm Sunday, Easter)
+        holidayModalTarget?.let { targetHoliday ->
+            HolidayDevotionalSheet(
+                holiday = targetHoliday,
+                isHolidayActiveToday = activeHoliday == targetHoliday,
+                seasonalVisualsEnabled = settings.seasonalVisualsEnabled,
+                activeTranslationCode = activeTranslationCode,
+                loadPassageText = { loc ->
+                    db.getPassageText(
+                        settings.activeTranslationId,
+                        loc.bookId,
+                        loc.chapter,
+                        loc.startVerse,
+                        loc.endVerse
+                    )
+                },
+                onToggleSeasonalVisuals = { enabled ->
+                    settingsStore.update { it.copy(seasonalVisualsEnabled = enabled) }
+                },
+                onOpenReader = { b, c, v ->
+                    readerBookId = b
+                    readerChapter = c
+                    readerFocusVerse = v
+                    settingsStore.update { it.copy(lastBookId = b, lastChapter = c) }
+                    currentTab = NavTab.READER
+                },
+                onOpenChristmasChallenge = {
+                    settingsStore.update { it.copy(activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT) }
+                    currentTab = NavTab.PLANS
+                },
+                onDismiss = { holidayModalTarget = null }
+            )
+        }
+
+        // Secret 5-Tap Feature Testing Lab
+        if (showSecretTestingSheet) {
+            SecretTestingSheet(
+                settings = settings,
+                currentVotd = votd,
+                onSetSimulatedHoliday = { simId ->
+                    settingsStore.update { it.copy(debugSimulatedHoliday = simId) }
+                    votdEngine.getTodayVotd(forceNew = false)
+                    refreshTick++
+                    WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
+                },
+                onToggleSeasonalVisuals = { enabled ->
+                    settingsStore.update { it.copy(seasonalVisualsEnabled = enabled) }
+                },
+                onPreviewHolidayModal = { holiday ->
+                    showSecretTestingSheet = false
+                    holidayModalTarget = holiday
+                },
+                onDrawFreshVotd = {
+                    votdEngine.getTodayVotd(forceNew = true)
+                    refreshTick++
+                    WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
+                },
+                onOpenChristmasChallenge = {
+                    settingsStore.update { it.copy(activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT) }
+                    currentTab = NavTab.PLANS
+                },
+                onOpenHomePreview = {
+                    currentTab = NavTab.HOME
+                },
+                onSendTestDailyNotif = {
+                    val sent = ReminderReceiver.sendTestNotification(this@MainActivity, "daily")
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (sent) "Sent test Daily Verse notification!" else "Grant notification permission first in Daily Reminders.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onSendTestChallengeNotif = {
+                    val sent = ReminderReceiver.sendTestNotification(this@MainActivity, "challenge")
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (sent) "Sent test Reading Challenge notification!" else "Grant notification permission first in Daily Reminders.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onRefreshWidgets = {
+                    WidgetUpdater.updateAllWidgets(this@MainActivity)
+                    Toast.makeText(this@MainActivity, "Home screen widgets synced!", Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { showSecretTestingSheet = false }
+            )
         }
     }
 }

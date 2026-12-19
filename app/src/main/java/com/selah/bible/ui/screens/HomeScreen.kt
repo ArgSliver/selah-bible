@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -66,6 +67,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.selah.bible.data.BibleCanon
 import com.selah.bible.data.ReadingPlan
+import com.selah.bible.data.ReadingPlanCatalog
+import com.selah.bible.data.SeasonalCalendar
+import com.selah.bible.data.SelahHoliday
 import com.selah.bible.data.StreakStats
 import com.selah.bible.data.Translation
 import com.selah.bible.data.UserSettings
@@ -91,6 +95,10 @@ fun HomeScreen(
     onOpenReader: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
     onMarkTodayRead: () -> Unit,
     onOpenPlans: () -> Unit,
+    onOpenChristmasChallenge: () -> Unit,
+    onOpenHolidayDevotional: (SelahHoliday) -> Unit,
+    onToggleSeasonalVisuals: (Boolean) -> Unit,
+    onResetSimulatedDate: () -> Unit,
     onOpenImport: () -> Unit,
     onQuickToggleTheme: () -> Unit
 ) {
@@ -99,6 +107,11 @@ fun HomeScreen(
     val fontFamily = SelahThemeCatalog.rememberActiveFontFamily(settings)
     val onlyStarter = translations.size == 1 && translations.first().isBuiltIn
     var showThemeRevertDialog by remember { mutableStateOf(false) }
+
+    val effectiveDate = SeasonalCalendar.effectiveDate(settings)
+    val activeHoliday = SeasonalCalendar.detectHoliday(effectiveDate)
+    val isAdvent = SeasonalCalendar.isAdventCountdownSeason(effectiveDate)
+    val isSimulating = SeasonalCalendar.isSimulationActive(settings)
 
     // Quick, battery-free flame ripple triggered ONLY when tapping Check In
     var flameRippleTrigger by remember { mutableIntStateOf(0) }
@@ -152,13 +165,31 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "Selah",
-                    color = palette.textPrimary,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = fontFamily
-                )
+                Column {
+                    Text(
+                        text = "Selah",
+                        color = palette.textPrimary,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = fontFamily
+                    )
+                    if (isSimulating) {
+                        Surface(
+                            onClick = onResetSimulatedDate,
+                            shape = RoundedCornerShape(6.dp),
+                            color = palette.accent.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = "Lab Preview: ${SeasonalCalendar.simulationLabel(settings.debugSimulatedHoliday)} • Tap to reset",
+                                color = palette.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
 
                 // Quick dark/light switch (asks for confirmation so custom color themes aren't overwritten accidentally)
                 Surface(
@@ -177,7 +208,138 @@ fun HomeScreen(
             }
         }
 
-        // Verse of the Day Card (Coherent, Random, Non-Looping)
+        // Special Holiday Greeting Banner (Thanksgiving, Christmas, Palm Sunday, Easter)
+        if (activeHoliday != null) {
+            item {
+                val holidayTint = Color(activeHoliday.accentHex)
+                Surface(
+                    onClick = { onOpenHolidayDevotional(activeHoliday) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = holidayTint.copy(alpha = if (palette.isDark) 0.14f else 0.12f),
+                    border = BorderStroke(1.dp, holidayTint.copy(alpha = 0.45f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = holidayTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = activeHoliday.greeting,
+                                    color = palette.textPrimary,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = fontFamily
+                                )
+                            }
+
+                            // Holiday-only toggle pill for seasonal visual effect (e.g. Snowfall on Christmas)
+                            Surface(
+                                onClick = { onToggleSeasonalVisuals(!settings.seasonalVisualsEnabled) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (settings.seasonalVisualsEnabled) holidayTint else palette.surface,
+                                border = BorderStroke(1.dp, holidayTint.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = "${activeHoliday.visualLabel}: ${if (settings.seasonalVisualsEnabled) "On" else "Off"}",
+                                    color = if (settings.seasonalVisualsEnabled) Color(0xFF0A0F14) else palette.textSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = activeHoliday.bannerSubtitle,
+                            color = palette.textSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = holidayTint,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "${activeHoliday.ctaLabel} →",
+                                    color = Color(0xFF0A0F14),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (isAdvent && (!settings.hasStartedPlan || settings.activePlanId != ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT)) {
+            // Opt-in Christmas Devotional Countdown banner during Dec 1–24
+            item {
+                val adventTint = Color(SelahHoliday.CHRISTMAS.accentHex)
+                val daysUntil = (25 - effectiveDate.dayOfMonth).coerceAtLeast(0)
+                Surface(
+                    onClick = onOpenChristmasChallenge,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = adventTint.copy(alpha = if (palette.isDark) 0.12f else 0.10f),
+                    border = BorderStroke(1.dp, adventTint.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Countdown to Christmas • $daysUntil days left",
+                                color = adventTint,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "25-Day Christmas Devotional Challenge",
+                                color = palette.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Walk daily from prophecy to the manger — start whenever you're ready.",
+                                color = palette.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Explore →",
+                            color = adventTint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Verse of the Day Card (Holiday-aware on Thanksgiving/Christmas/Palm Sunday/Easter; Inspirational & Non-Looping)
         item {
             SelahCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -185,7 +347,9 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    SectionLabel("Verse of the Day")
+                    SectionLabel(
+                        if (activeHoliday != null) "Verse of the Day • ${activeHoliday.displayName}" else "Verse of the Day"
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = onToggleVotdFavorite,

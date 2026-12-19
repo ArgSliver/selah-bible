@@ -212,11 +212,39 @@ object VotdCoherence {
         availableChapters: List<Pair<Int, Int>>,
         chapterLoader: (bookId: Int, chapter: Int) -> List<BibleVerse>,
         alreadyShownKeys: Set<String>,
-        random: java.util.Random = SecureRandom()
+        random: java.util.Random = SecureRandom(),
+        holiday: SelahHoliday? = null
     ): Pair<VerseLocation, String>? {
+        val availableSet = availableChapters.toHashSet()
+
+        // Holiday Mode (Thanksgiving, Christmas, Palm Sunday, Easter):
+        // Pick a random, non-repeating holiday-themed verse from the active Bible,
+        // or fall back to built-in public-domain KJV holiday verses if the user only has Starter KJV.
+        if (holiday != null) {
+            val holidayPool = SeasonalCalendar.votdPoolFor(holiday)
+            val unshownHoliday = holidayPool.filter {
+                (it.bookId to it.chapter) in availableSet && historyKey(it) !in alreadyShownKeys
+            }
+            for (loc in unshownHoliday.shuffled(random)) {
+                val loaded = loadCuratedPassage(loc, chapterLoader)
+                if (loaded != null) return loaded
+            }
+            val anyAvailableHoliday = holidayPool.filter { (it.bookId to it.chapter) in availableSet }
+            for (loc in anyAvailableHoliday.shuffled(random)) {
+                val loaded = loadCuratedPassage(loc, chapterLoader)
+                if (loaded != null) return loaded
+            }
+            // Fallback for Starter KJV pack (before full Bible import): still show a genuine random holiday verse!
+            val fallbacks = SeasonalCalendar.fallbackKjvVersesFor(holiday)
+            val unshownFallbacks = fallbacks.filter { historyKey(it.first) !in alreadyShownKeys }
+            val chosenFallback = (if (unshownFallbacks.isNotEmpty()) unshownFallbacks else fallbacks)
+                .shuffled(random)
+                .firstOrNull()
+            if (chosenFallback != null) return chosenFallback
+        }
+
         if (availableChapters.isEmpty()) return null
 
-        val availableSet = availableChapters.toHashSet()
         val unshownCurated = VotdCuratedPool.passages.filter {
             (it.bookId to it.chapter) in availableSet && historyKey(it) !in alreadyShownKeys
         }
@@ -330,8 +358,11 @@ class VotdEngine(
     private val random = SecureRandom()
 
     fun getTodayVotd(forceNew: Boolean = false): VotdPassage = synchronized(VotdEngine::class.java) {
-        val todayEpoch = LocalDate.now().toEpochDay()
-        val translationId = settings.activeTranslationId()
+        val currentSettings = settings.current()
+        val effectiveDate = SeasonalCalendar.effectiveDate(currentSettings)
+        val activeHoliday = SeasonalCalendar.detectHoliday(effectiveDate)
+        val todayEpoch = effectiveDate.toEpochDay()
+        val translationId = currentSettings.activeTranslationId
         val translation = db.getTranslation(translationId)
             ?: db.getTranslations().firstOrNull()
         val activeId = translation?.id ?: StarterKjvData.TRANSLATION_ID
@@ -340,23 +371,40 @@ class VotdEngine(
         if (!forceNew) {
             val existing = db.getVotdForDay(todayEpoch)
             if (existing != null) {
-                val renderedText = db.getPassageText(
-                    activeId,
-                    existing.bookId,
-                    existing.chapter,
-                    existing.startVerse,
-                    existing.endVerse
-                )
-                if (renderedText.isNotBlank()) {
-                    return@synchronized VotdPassage(
-                        epochDay = todayEpoch,
-                        bookId = existing.bookId,
-                        chapter = existing.chapter,
-                        startVerse = existing.startVerse,
-                        endVerse = existing.endVerse,
-                        text = renderedText,
-                        translationCode = activeCode
-                    )
+                val matchesHoliday = if (activeHoliday == null) {
+                    true
+                } else {
+                    val allowedKeys = (SeasonalCalendar.votdPoolFor(activeHoliday) +
+                        SeasonalCalendar.fallbackKjvVersesFor(activeHoliday).map { it.first })
+                        .map { VotdCoherence.historyKey(it) }
+                        .toSet()
+                    VotdCoherence.historyKey(existing) in allowedKeys
+                }
+                if (matchesHoliday) {
+                    val renderedText = db.getPassageText(
+                        activeId,
+                        existing.bookId,
+                        existing.chapter,
+                        existing.startVerse,
+                        existing.endVerse
+                    ).ifBlank {
+                        if (activeHoliday != null) {
+                            SeasonalCalendar.fallbackKjvVersesFor(activeHoliday)
+                                .find { VotdCoherence.historyKey(it.first) == VotdCoherence.historyKey(existing) }
+                                ?.second.orEmpty()
+                        } else ""
+                    }
+                    if (renderedText.isNotBlank()) {
+                        return@synchronized VotdPassage(
+                            epochDay = todayEpoch,
+                            bookId = existing.bookId,
+                            chapter = existing.chapter,
+                            startVerse = existing.startVerse,
+                            endVerse = existing.endVerse,
+                            text = renderedText,
+                            translationCode = activeCode
+                        )
+                    }
                 }
             }
         }
@@ -368,16 +416,22 @@ class VotdEngine(
             availableChapters = availableChapters,
             chapterLoader = { b, c -> db.getChapterVerses(activeId, b, c) },
             alreadyShownKeys = shownKeys,
-            random = random
+            random = random,
+            holiday = activeHoliday
         )
 
         if (selected != null) {
             val (loc, text) = selected
-            // If history covered everything and forced a reuse, clear history cycle so the next decade is fresh
-            if (VotdCoherence.historyKey(loc) in shownKeys && shownKeys.size > 20) {
+            // If history covered everything and forced a reuse on normal days, clear old history cycle
+            if (activeHoliday == null && VotdCoherence.historyKey(loc) in shownKeys && shownKeys.size > 20) {
                 db.clearOldVotdHistoryExceptToday(todayEpoch)
             }
             db.saveVotdForDay(todayEpoch, loc)
+            val displayCode = if (db.getPassageText(activeId, loc.bookId, loc.chapter, loc.startVerse, loc.endVerse).isNotBlank()) {
+                activeCode
+            } else {
+                "KJV"
+            }
             return@synchronized VotdPassage(
                 epochDay = todayEpoch,
                 bookId = loc.bookId,
@@ -385,7 +439,7 @@ class VotdEngine(
                 startVerse = loc.startVerse,
                 endVerse = loc.endVerse,
                 text = text,
-                translationCode = activeCode
+                translationCode = displayCode
             )
         }
 

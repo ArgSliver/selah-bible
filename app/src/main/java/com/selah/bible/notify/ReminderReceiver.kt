@@ -123,8 +123,73 @@ class ReminderReceiver : BroadcastReceiver() {
                     .setContentIntent(pi)
                     .build()
 
+            nm.notify(ReminderScheduler.NOTIF_ID_CHALLENGE, notif)
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * Fires an immediate local test notification for the Secret Testing Lab.
+         * Returns false if Android notification permission is not yet granted.
+         */
+        fun sendTestNotification(context: Context, kind: String): Boolean {
+            if (!ReminderScheduler.hasNotificationPermission(context)) return false
+            val appCtx = context.applicationContext
+            val store = (appCtx as? SelahApp)?.settingsStore ?: SettingsStore(appCtx)
+            val settings = store.current()
+            val db = BibleDatabase.getInstance(appCtx)
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            ReminderScheduler.ensureChannels(appCtx)
+
+            if (kind == "daily") {
+                val votd = VotdEngine(db, store).getTodayVotd(forceNew = false)
+                val preview = if (votd.text.length > 150) votd.text.take(149).trimEnd() + "…" else votd.text
+                val openIntent = Intent(appCtx, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(ReminderScheduler.EXTRA_OPEN_TAB, "home")
+                }
+                val pi = PendingIntent.getActivity(
+                    appCtx,
+                    ReminderScheduler.NOTIF_ID_DAILY_STREAK,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(appCtx, ReminderScheduler.CHANNEL_DAILY_STREAK)
+                    .setSmallIcon(R.drawable.ic_stat_selah)
+                    .setContentTitle("Test Daily Verse • ${votd.reference()}")
+                    .setContentText("“$preview” — ${votd.reference()} (${votd.translationCode})")
+                    .setStyle(NotificationCompat.BigTextStyle().bigText("“$preview” — ${votd.reference()} (${votd.translationCode})"))
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify(ReminderScheduler.NOTIF_ID_DAILY_STREAK, notif)
+            } else {
+                val plan = ReadingPlanCatalog.getById(settings.activePlanId)
+                val dayIndex = ((LocalDate.now().toEpochDay() - settings.planStartEpochDay).toInt() + 1)
+                    .coerceIn(1, plan.totalDays)
+                val todayDay = plan.days.getOrNull(dayIndex - 1) ?: plan.days.first()
+                val chaptersStr = todayDay.assignments.joinToString(", ") { it.label() }
+                val openIntent = Intent(appCtx, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(ReminderScheduler.EXTRA_OPEN_TAB, "plans")
+                }
+                val pi = PendingIntent.getActivity(
+                    appCtx,
+                    ReminderScheduler.NOTIF_ID_CHALLENGE,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(appCtx, ReminderScheduler.CHANNEL_CHALLENGE)
+                    .setSmallIcon(R.drawable.ic_stat_selah)
+                    .setContentTitle("Test • ${plan.title} (Day $dayIndex)")
+                    .setContentText("Today's reading: $chaptersStr")
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
                 nm.notify(ReminderScheduler.NOTIF_ID_CHALLENGE, notif)
             }
+            return true
         }
     }
 }

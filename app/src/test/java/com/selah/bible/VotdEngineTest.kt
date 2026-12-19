@@ -131,4 +131,31 @@ class VotdEngineTest {
             upliftingScore > vagueNarrativeScore + 4
         )
     }
+
+    @Test
+    fun holidayVotdDrawsNonRepeatingHolidaySpecificVerses() {
+        val rng = Random(1225L)
+        for (holiday in com.selah.bible.data.SelahHoliday.entries) {
+            val allowed = (com.selah.bible.data.SeasonalCalendar.votdPoolFor(holiday) +
+                com.selah.bible.data.SeasonalCalendar.fallbackKjvVersesFor(holiday).map { it.first })
+                .map { VotdCoherence.historyKey(it) }
+                .toSet()
+            val shown = mutableSetOf<String>()
+            // Draw 5 consecutive years for each holiday — must stay inside that holiday's pool with zero repeats!
+            repeat(5) { yearIdx ->
+                val pick = VotdCoherence.selectRandomCoherent(
+                    availableChapters = emptyList(),
+                    chapterLoader = { _, _ -> emptyList() },
+                    alreadyShownKeys = shown,
+                    random = rng,
+                    holiday = holiday
+                )
+                assertNotNull("Expected holiday verse for $holiday draw $yearIdx", pick)
+                val key = VotdCoherence.historyKey(pick!!.first)
+                assertTrue("Pick $key should belong to $holiday pool", key in allowed)
+                assertTrue("Holiday verse $key should not repeat across years", key !in shown)
+                shown.add(key)
+            }
+        }
+    }
 }

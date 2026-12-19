@@ -7,10 +7,13 @@ package com.selah.bible.data
  */
 object ReadingPlanCatalog {
 
+    const val PLAN_ID_CHRISTMAS_ADVENT = "christmas_advent_25"
+
     val plans: List<ReadingPlan> by lazy {
         listOf(
             buildCanonicalYearPlan(),
             buildBalancedYearPlan(),
+            buildChristmasAdvent25Plan(),
             buildNewTestament90Plan(),
             buildPsalmsProverbs60Plan(),
             buildGospels30Plan()
@@ -69,9 +72,9 @@ object ReadingPlanCatalog {
      * so every single day stays varied and engaging.
      */
     private fun buildBalancedYearPlan(): ReadingPlan {
-        val otNarrativeAndProphets = chaptersInRange((1..17) + (23..39)) // 748 chapters
-        val wisdomAndPsalms = chaptersInRange(18..22) // 243 chapters (Wait: 42+150+31+12+8 = 243; 748+243=991? Let's verify: 929 OT total: 748-62? Let's check dynamically!)
-        val ntChapters = chaptersInRange(40..66) // 260 chapters
+        val otNarrativeAndProphets = chaptersInRange((1..17) + (23..39))
+        val wisdomAndPsalms = chaptersInRange(18..22)
+        val ntChapters = chaptersInRange(40..66)
 
         val otDays = distributeAcrossDays(otNarrativeAndProphets, 365)
         val wisdomDays = distributeAcrossDays(wisdomAndPsalms, 365)
@@ -92,6 +95,57 @@ object ReadingPlanCatalog {
             subtitle = "Daily OT + Wisdom/Psalms + NT blend • 365 days",
             totalDays = 365,
             days = combinedDays
+        )
+    }
+
+    /**
+     * 25-Day Christmas Devotional Challenge (Dec 1 – Dec 25):
+     * Journeys from the earliest promises of a Savior through the prophets to Bethlehem and Christmas Day.
+     */
+    private fun buildChristmasAdvent25Plan(): ReadingPlan {
+        val entries = listOf(
+            Triple("The First Promise", "In the very shadow of Eden's fall, God promised a Redeemer.", listOf(ChapterAssignment(1, 3))),
+            Triple("Blessing for All Nations", "Through Abraham's family, God vowed to bless every family on earth.", listOf(ChapterAssignment(1, 12))),
+            Triple("A Star Out of Jacob", "Even from afar, a rising star and scepter of Israel were foretold.", listOf(ChapterAssignment(4, 24))),
+            Triple("An Eternal Kingdom", "God promised David a Son whose throne would endure forever.", listOf(ChapterAssignment(10, 7))),
+            Triple("The Anointed King", "The nations rage, yet God establishes His chosen King.", listOf(ChapterAssignment(19, 2))),
+            Triple("A Righteous Reign", "A prayer for the coming King who defends the poor and brings peace.", listOf(ChapterAssignment(19, 72))),
+            Triple("The Sign of Emmanuel", "A virgin shall conceive and bear a Son called God With Us.", listOf(ChapterAssignment(23, 7))),
+            Triple("Unto Us a Child Is Born", "Wonderful Counselor, Mighty God, Everlasting Father, Prince of Peace.", listOf(ChapterAssignment(23, 9))),
+            Triple("A Shoot from Jesse", "The Spirit of the Lord rests upon the Branch who brings justice.", listOf(ChapterAssignment(23, 11))),
+            Triple("Prepare the Way", "Comfort, comfort My people — make straight a highway for our God.", listOf(ChapterAssignment(23, 40))),
+            Triple("The Suffering Servant", "The Child born in Bethlehem came to bear our griefs and heal us.", listOf(ChapterAssignment(23, 53))),
+            Triple("Arise, Shine", "Your light has come, and nations are drawn to the brightness of His dawn.", listOf(ChapterAssignment(23, 60))),
+            Triple("O Little Town of Bethlehem", "Out of small Bethlehem comes the Ruler whose origins are from eternity.", listOf(ChapterAssignment(33, 5))),
+            Triple("Behold, Your King Comes", "Rejoice greatly — your righteous, gentle King comes bringing salvation.", listOf(ChapterAssignment(38, 9))),
+            Triple("The Sun of Righteousness", "After centuries of waiting, the messenger prepares the way before dawn.", listOf(ChapterAssignment(39, 3), ChapterAssignment(39, 4))),
+            Triple("The Promise to Mary", "Nothing is impossible with God — Mary answers with humble surrender.", listOf(ChapterAssignment(42, 1))),
+            Triple("Joseph's Quiet Faith", "You shall call His name Jesus, for He will save His people from their sins.", listOf(ChapterAssignment(40, 1))),
+            Triple("The Word Became Flesh", "In the beginning was the Word — and He made His dwelling among us.", listOf(ChapterAssignment(43, 1))),
+            Triple("In the Fullness of Time", "At the exact right moment in history, God sent forth His Son.", listOf(ChapterAssignment(48, 4))),
+            Triple("The Humility of Christ", "He emptied Himself and took the form of a servant out of love.", listOf(ChapterAssignment(50, 2))),
+            Triple("Radiance of God's Glory", "In these last days, God has spoken to us directly through His Son.", listOf(ChapterAssignment(58, 1))),
+            Triple("Grace Has Appeared", "The grace of God that brings salvation has appeared to all people.", listOf(ChapterAssignment(56, 2), ChapterAssignment(56, 3))),
+            Triple("The Wise Men's Journey", "Guided by the star, travelers from afar bow and offer their treasures.", listOf(ChapterAssignment(40, 2))),
+            Triple("Christmas Eve: Good Tidings", "Glory to God in the highest, and on earth peace to those on whom His favor rests.", listOf(ChapterAssignment(42, 2))),
+            Triple("Christmas Day: Emmanuel Forever", "He who came in a manger will dwell with His people forever and make all things new.", listOf(ChapterAssignment(66, 21), ChapterAssignment(66, 22)))
+        )
+
+        val days = entries.mapIndexed { idx, (title, reflection, chapters) ->
+            ReadingPlanDay(
+                dayNumber = idx + 1,
+                assignments = chapters,
+                dayTitle = title,
+                dayReflection = reflection
+            )
+        }
+
+        return ReadingPlan(
+            id = PLAN_ID_CHRISTMAS_ADVENT,
+            title = "Christmas Devotional (25 Days)",
+            subtitle = "Countdown to Christmas • Prophecy to the Manger • 25 days",
+            totalDays = 25,
+            days = days
         )
     }
 

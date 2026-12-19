@@ -2,9 +2,15 @@ package com.selah.bible
 
 import com.selah.bible.data.BibleCanon
 import com.selah.bible.data.ReadingPlanCatalog
+import com.selah.bible.data.SeasonalCalendar
+import com.selah.bible.data.SelahHoliday
 import com.selah.bible.notify.ReminderScheduler
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
@@ -41,6 +47,50 @@ class ReadingPlanTest {
         val allKeys = plan.days.flatMap { d -> d.assignments.map { it.key() } }
         assertEquals(260, allKeys.size)
         assertEquals(260, allKeys.toSet().size)
+    }
+
+    @Test
+    fun christmasAdventChallengeHas25ValidDevotionalDays() {
+        val plan = ReadingPlanCatalog.getById(ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT)
+        assertEquals(25, plan.totalDays)
+        assertEquals(25, plan.days.size)
+        plan.days.forEachIndexed { idx, day ->
+            assertEquals(idx + 1, day.dayNumber)
+            assertTrue("Day ${day.dayNumber} needs a title", !day.dayTitle.isNullOrBlank())
+            assertTrue("Day ${day.dayNumber} needs a reflection", !day.dayReflection.isNullOrBlank())
+            assertTrue("Day ${day.dayNumber} needs at least one chapter", day.assignments.isNotEmpty())
+            day.assignments.forEach { a ->
+                val book = BibleCanon.getById(a.bookId)
+                assertTrue("Valid chapter for ${book.name}", a.chapter in 1..book.chapters)
+            }
+        }
+    }
+
+    @Test
+    fun seasonalCalendarComputesExactHolidayDates() {
+        // Easter Sunday: 2026 = Apr 5, 2027 = Mar 28, 2028 = Apr 16
+        assertEquals(LocalDate.of(2026, 4, 5), SeasonalCalendar.computeEasterSunday(2026))
+        assertEquals(LocalDate.of(2027, 3, 28), SeasonalCalendar.computeEasterSunday(2027))
+        assertEquals(LocalDate.of(2028, 4, 16), SeasonalCalendar.computeEasterSunday(2028))
+
+        // Palm Sunday: Easter - 7 days
+        assertEquals(LocalDate.of(2026, 3, 29), SeasonalCalendar.computePalmSunday(2026))
+        assertEquals(LocalDate.of(2027, 3, 21), SeasonalCalendar.computePalmSunday(2027))
+
+        // US Thanksgiving: 4th Thursday of November
+        assertEquals(LocalDate.of(2026, 11, 26), SeasonalCalendar.computeThanksgiving(2026))
+        assertEquals(LocalDate.of(2027, 11, 25), SeasonalCalendar.computeThanksgiving(2027))
+
+        // Holiday detection & Advent window
+        assertEquals(SelahHoliday.THANKSGIVING, SeasonalCalendar.detectHoliday(LocalDate.of(2026, 11, 26)))
+        assertEquals(SelahHoliday.CHRISTMAS, SeasonalCalendar.detectHoliday(LocalDate.of(2026, 12, 25)))
+        assertEquals(SelahHoliday.PALM_SUNDAY, SeasonalCalendar.detectHoliday(LocalDate.of(2026, 3, 29)))
+        assertEquals(SelahHoliday.EASTER, SeasonalCalendar.detectHoliday(LocalDate.of(2026, 4, 5)))
+        assertNull(SeasonalCalendar.detectHoliday(LocalDate.of(2026, 7, 14)))
+
+        assertTrue(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 1)))
+        assertTrue(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 24)))
+        assertFalse(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 11, 30)))
     }
 
     @Test
