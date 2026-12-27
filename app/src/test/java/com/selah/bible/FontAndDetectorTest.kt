@@ -126,4 +126,70 @@ class FontAndDetectorTest {
         val back = com.selah.bible.ui.components.ColorMath.hsvToRgbInt(hsv[0], hsv[1], hsv[2])
         assertEquals("#CBA6F7", com.selah.bible.ui.components.ColorMath.toHex(back))
     }
+
+    @Test
+    fun multiVerseSelectionFormattingAndPassageNotesWorkWithoutLimit() {
+        // Single verse
+        assertEquals("1", com.selah.bible.data.BibleCanon.formatVerseNumbers(listOf(1)))
+        assertEquals("Matthew 11:1", com.selah.bible.data.BibleCanon.formatVerseSelection(40, 11, listOf(1)))
+
+        // Contiguous 1-5 (exact example from user)
+        assertEquals("1-5", com.selah.bible.data.BibleCanon.formatVerseNumbers(listOf(5, 3, 1, 4, 2, 2)))
+        assertEquals("Matthew 11:1-5", com.selah.bible.data.BibleCanon.formatVerseSelection(40, 11, (1..5).toList()))
+
+        // Unlimited large range (e.g. 25 verses across a chapter)
+        assertEquals("1-25", com.selah.bible.data.BibleCanon.formatVerseNumbers((1..25).toList()))
+        assertEquals("Psalm 119:1-25", com.selah.bible.data.BibleCanon.formatVerseSelection(19, 119, (1..25).toList()))
+
+        // Non-contiguous mixed singletons and runs
+        assertEquals(
+            "1-3, 5, 8-10",
+            com.selah.bible.data.BibleCanon.formatVerseNumbers(listOf(10, 1, 8, 2, 5, 9, 3))
+        )
+        assertEquals(
+            "Matthew 11:1-3, 5, 8-10",
+            com.selah.bible.data.BibleCanon.formatVerseSelection(40, 11, listOf(1, 2, 3, 5, 8, 9, 10))
+        )
+
+        // VerseNote contiguous range via endVerse
+        val rangeNote = com.selah.bible.data.VerseNote(
+            bookId = 40,
+            chapter = 11,
+            verse = 1,
+            note = "John sends messengers to Jesus",
+            updatedAt = 1000L,
+            endVerse = 5,
+            versesCsv = "1,2,3,4,5"
+        )
+        assertEquals(listOf(1, 2, 3, 4, 5), rangeNote.verseNumbers())
+        assertEquals("Matthew 11:1-5", rangeNote.reference())
+        assertTrue(rangeNote.coversVerse(3))
+        org.junit.Assert.assertFalse(rangeNote.coversVerse(6))
+
+        // VerseNote non-contiguous selection via versesCsv
+        val multiNote = com.selah.bible.data.VerseNote(
+            bookId = 40,
+            chapter = 11,
+            verse = 1,
+            note = "Key connecting verses",
+            updatedAt = 2000L,
+            endVerse = 12,
+            versesCsv = "1,2,5,10,11,12"
+        )
+        assertEquals(listOf(1, 2, 5, 10, 11, 12), multiNote.verseNumbers())
+        assertEquals("Matthew 11:1-2, 5, 10-12", multiNote.reference())
+        assertTrue(multiNote.coversVerse(5))
+        org.junit.Assert.assertFalse(multiNote.coversVerse(4))
+
+        // Backwards-compatible legacy single-verse note
+        val legacyNote = com.selah.bible.data.VerseNote(
+            bookId = 43,
+            chapter = 3,
+            verse = 16,
+            note = "Gospel summary",
+            updatedAt = 3000L
+        )
+        assertEquals(listOf(16), legacyNote.verseNumbers())
+        assertEquals("John 3:16", legacyNote.reference())
+    }
 }

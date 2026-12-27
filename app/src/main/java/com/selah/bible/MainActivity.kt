@@ -670,7 +670,7 @@ class MainActivity : ComponentActivity() {
                             val verses = db.getChapterVerses(settings.activeTranslationId, readerBookId, readerChapter)
                             val favsInCh = db.getFavoriteVersesInChapter(readerBookId, readerChapter)
                             val hlInCh = db.getChapterHighlights(readerBookId, readerChapter)
-                            val notesInCh = db.getChapterNotes(readerBookId, readerChapter)
+                            val notesInCh = db.getChapterNoteObjects(readerBookId, readerChapter)
                             val coverage = db.getBookCoverage(settings.activeTranslationId)
                             val bookChapterCounts = coverage.associate { it.book.id to it.chaptersLoaded }
                             val availBooks = coverage.filter { it.chaptersLoaded > 0 }.map { it.book.id }.toSet()
@@ -700,21 +700,21 @@ class MainActivity : ComponentActivity() {
                                     settingsStore.update { it.copy(activeTranslationId = id) }
                                     WidgetUpdater.updateAllWidgets(this@MainActivity)
                                 },
-                                onToggleFavorite = { verse ->
-                                    db.toggleFavorite(verse)
+                                onSetFavorites = { selectedVerses, favorite ->
+                                    db.setFavorites(selectedVerses, favorite)
                                     refreshTick++
                                     WidgetUpdater.updateFavoritesWidgets(this@MainActivity, delta = 0)
                                 },
-                                onSetHighlight = { verse, colorKey ->
-                                    db.setHighlight(verse.bookId, verse.chapter, verse.verse, colorKey)
+                                onSetHighlights = { b, c, verseNums, colorKey ->
+                                    db.setHighlights(b, c, verseNums, colorKey)
                                     refreshTick++
                                 },
-                                onSaveNote = { verse, note ->
-                                    db.saveNote(verse.bookId, verse.chapter, verse.verse, note)
+                                onSavePassageNote = { b, c, verseNums, note, replaceAnchor ->
+                                    db.savePassageNote(b, c, verseNums, note, replaceAnchor)
                                     refreshTick++
                                 },
-                                onCompareVerse = { verse ->
-                                    db.compareVerseAcrossTranslations(verse.bookId, verse.chapter, verse.verse)
+                                onCompareVerses = { b, c, verseNums ->
+                                    db.compareVersesAcrossTranslations(b, c, verseNums)
                                 },
                                 onMarkChapterRead = { b, c ->
                                     db.recordReadingActivity(1)

@@ -56,9 +56,21 @@ data class VerseNote(
     val chapter: Int,
     val verse: Int,
     val note: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val endVerse: Int = verse,
+    val versesCsv: String = ""
 ) {
-    fun reference(): String = BibleCanon.formatReference(bookId, chapter, verse)
+    fun verseNumbers(): List<Int> {
+        if (versesCsv.isNotBlank()) {
+            val parsed = versesCsv.split(',').mapNotNull { it.trim().toIntOrNull() }.distinct().sorted()
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return if (endVerse > verse) (verse..endVerse).toList() else listOf(verse)
+    }
+
+    fun coversVerse(v: Int): Boolean = v in verseNumbers()
+
+    fun reference(): String = BibleCanon.formatVerseSelection(bookId, chapter, verseNumbers())
 }
 
 data class VerseHighlight(

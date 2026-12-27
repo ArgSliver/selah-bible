@@ -423,6 +423,37 @@ object BibleCanon {
         }
     }
 
+    /**
+     * Formats an arbitrary set of verse numbers into compact canonical ranges:
+     * e.g. [1,2,3,4,5] -> "1-5", [1,2,3,5,8,9,10] -> "1-3, 5, 8-10".
+     */
+    fun formatVerseNumbers(verses: Collection<Int>): String {
+        val sorted = verses.filter { it > 0 }.distinct().sorted()
+        if (sorted.isEmpty()) return ""
+        val ranges = mutableListOf<String>()
+        var runStart = sorted.first()
+        var runEnd = runStart
+        for (i in 1 until sorted.size) {
+            val v = sorted[i]
+            if (v == runEnd + 1) {
+                runEnd = v
+            } else {
+                ranges.add(if (runEnd > runStart) "$runStart-$runEnd" else "$runStart")
+                runStart = v
+                runEnd = v
+            }
+        }
+        ranges.add(if (runEnd > runStart) "$runStart-$runEnd" else "$runStart")
+        return ranges.joinToString(", ")
+    }
+
+    fun formatVerseSelection(bookId: Int, chapter: Int, verses: Collection<Int>): String {
+        val book = getById(bookId)
+        val displayBook = if (book.id == 19) "Psalm" else book.name
+        val formatted = formatVerseNumbers(verses)
+        return if (formatted.isEmpty()) "$displayBook $chapter" else "$displayBook $chapter:$formatted"
+    }
+
     fun totalChapters(): Int = books.sumOf { it.chapters }
 
     private fun normalize(s: String): String =

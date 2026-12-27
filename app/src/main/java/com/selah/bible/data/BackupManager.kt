@@ -34,6 +34,8 @@ object BackupManager {
                 put("bookId", n.bookId)
                 put("chapter", n.chapter)
                 put("verse", n.verse)
+                put("endVerse", n.endVerse)
+                if (n.versesCsv.isNotBlank()) put("versesCsv", n.versesCsv)
                 put("note", n.note)
             })
         }
@@ -95,7 +97,10 @@ object BackupManager {
         root.optJSONArray("notes")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                db.saveNote(o.getInt("bookId"), o.getInt("chapter"), o.getInt("verse"), o.getString("note"))
+                val v = o.getInt("verse")
+                val endV = o.optInt("endVerse", v).coerceAtLeast(v)
+                val csv = o.optString("versesCsv", "")
+                db.saveNote(o.getInt("bookId"), o.getInt("chapter"), v, o.getString("note"), endV, csv)
                 importedCount++
             }
         }

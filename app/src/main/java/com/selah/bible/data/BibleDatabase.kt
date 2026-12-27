@@ -19,7 +19,7 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         const val DB_NAME = "selah_bible.db"
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
 
         @Volatile
         private var instance: BibleDatabase? = null
@@ -99,6 +99,8 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
                 book_id INTEGER NOT NULL,
                 chapter INTEGER NOT NULL,
                 verse INTEGER NOT NULL,
+                end_verse INTEGER NOT NULL DEFAULT 0,
+                verses_csv TEXT NOT NULL DEFAULT '',
                 note TEXT NOT NULL,
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY (book_id, chapter, verse)
@@ -220,6 +222,11 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
             } finally {
                 db.endTransaction()
             }
+        }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE notes ADD COLUMN end_verse INTEGER NOT NULL DEFAULT 0") }
+            runCatching { db.execSQL("ALTER TABLE notes ADD COLUMN verses_csv TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("UPDATE notes SET end_verse = verse WHERE end_verse <= 0") }
         }
     }
 
@@ -624,6 +631,43 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
         return results
     }
 
+    /**
+     * Compares an arbitrary set of verses (e.g. 1-5, 1-20, or non-contiguous [1,3,5]) across all
+     * installed offline translations, returning ordered BibleVerse items per translation.
+     */
+    fun compareVersesAcrossTranslations(
+        bookId: Int,
+        chapter: Int,
+        verses: Collection<Int>
+    ): List<Pair<Translation, List<BibleVerse>>> {
+        val sorted = verses.filter { it > 0 }.distinct().sorted()
+        if (sorted.isEmpty()) return emptyList()
+        val verseSet = sorted.toHashSet()
+        val minV = sorted.first()
+        val maxV = sorted.last()
+
+        val translations = getTranslations()
+        val results = mutableListOf<Pair<Translation, List<BibleVerse>>>()
+        for (t in translations) {
+            val matched = mutableListOf<BibleVerse>()
+            readableDatabase.rawQuery(
+                "SELECT verse, text FROM verses WHERE translation_id = ? AND book_id = ? AND chapter = ? AND verse BETWEEN ? AND ? ORDER BY verse ASC",
+                arrayOf(t.id, bookId.toString(), chapter.toString(), minV.toString(), maxV.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val vNum = c.getInt(0)
+                    if (vNum in verseSet) {
+                        matched.add(BibleVerse(t.id, bookId, chapter, vNum, c.getString(1).trim()))
+                    }
+                }
+            }
+            if (matched.isNotEmpty()) {
+                results.add(t to matched)
+            }
+        }
+        return results
+    }
+
     // -------------------------------------------------------------------------
     // Full-Text Search
     // -------------------------------------------------------------------------
@@ -922,23 +966,69 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    fun setHighlight(bookId: Int, chapter: Int, verse: Int, colorKey: String?) {
+    fun setFavorites(verses: List<BibleVerse>, favorite: Boolean) {
+        if (verses.isEmpty()) return
         val db = writableDatabase
-        if (colorKey == null) {
-            db.delete(
-                "highlights",
-                "book_id = ? AND chapter = ? AND verse = ?",
-                arrayOf(bookId.toString(), chapter.toString(), verse.toString())
-            )
-        } else {
-            val cv = ContentValues().apply {
-                put("book_id", bookId)
-                put("chapter", chapter)
-                put("verse", verse)
-                put("color_key", colorKey)
-                put("updated_at", System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            for (v in verses) {
+                if (favorite) {
+                    val cv = ContentValues().apply {
+                        put("book_id", v.bookId)
+                        put("chapter", v.chapter)
+                        put("verse", v.verse)
+                        put("translation_id", v.translationId)
+                        put("text_snapshot", v.text)
+                        put("created_at", now)
+                    }
+                    db.insertWithOnConflict("favorites", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                } else {
+                    db.delete(
+                        "favorites",
+                        "book_id = ? AND chapter = ? AND verse = ?",
+                        arrayOf(v.bookId.toString(), v.chapter.toString(), v.verse.toString())
+                    )
+                }
             }
-            db.insertWithOnConflict("highlights", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun setHighlight(bookId: Int, chapter: Int, verse: Int, colorKey: String?) {
+        setHighlights(bookId, chapter, listOf(verse), colorKey)
+    }
+
+    fun setHighlights(bookId: Int, chapter: Int, verses: Collection<Int>, colorKey: String?) {
+        val unique = verses.filter { it > 0 }.distinct()
+        if (unique.isEmpty()) return
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            for (v in unique) {
+                if (colorKey == null) {
+                    db.delete(
+                        "highlights",
+                        "book_id = ? AND chapter = ? AND verse = ?",
+                        arrayOf(bookId.toString(), chapter.toString(), v.toString())
+                    )
+                } else {
+                    val cv = ContentValues().apply {
+                        put("book_id", bookId)
+                        put("chapter", chapter)
+                        put("verse", v)
+                        put("color_key", colorKey)
+                        put("updated_at", now)
+                    }
+                    db.insertWithOnConflict("highlights", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -966,7 +1056,14 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
         return list
     }
 
-    fun saveNote(bookId: Int, chapter: Int, verse: Int, note: String) {
+    fun saveNote(
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        note: String,
+        endVerse: Int = verse,
+        versesCsv: String = ""
+    ) {
         val db = writableDatabase
         val trimmed = note.trim()
         if (trimmed.isEmpty()) {
@@ -976,10 +1073,13 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
                 arrayOf(bookId.toString(), chapter.toString(), verse.toString())
             )
         } else {
+            val safeEnd = endVerse.coerceAtLeast(verse)
             val cv = ContentValues().apply {
                 put("book_id", bookId)
                 put("chapter", chapter)
                 put("verse", verse)
+                put("end_verse", safeEnd)
+                put("verses_csv", versesCsv)
                 put("note", trimmed)
                 put("updated_at", System.currentTimeMillis())
             }
@@ -987,25 +1087,79 @@ class BibleDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    fun getChapterNotes(bookId: Int, chapter: Int): Map<Int, String> {
-        val map = HashMap<Int, String>()
+    fun savePassageNote(
+        bookId: Int,
+        chapter: Int,
+        verses: Collection<Int>,
+        note: String,
+        replaceAnchorVerse: Int? = null
+    ) {
+        val sorted = verses.filter { it > 0 }.distinct().sorted()
+        if (sorted.isEmpty()) return
+        val startV = sorted.first()
+        val endV = sorted.last()
+        val csv = if (sorted.size > 1) sorted.joinToString(",") else ""
+
+        // If editing an existing note whose starting verse changed, clean up the old anchor key
+        if (replaceAnchorVerse != null && replaceAnchorVerse != startV) {
+            writableDatabase.delete(
+                "notes",
+                "book_id = ? AND chapter = ? AND verse = ?",
+                arrayOf(bookId.toString(), chapter.toString(), replaceAnchorVerse.toString())
+            )
+        }
+        saveNote(bookId, chapter, startV, note, endV, csv)
+    }
+
+    fun getChapterNoteObjects(bookId: Int, chapter: Int): List<VerseNote> {
+        val list = mutableListOf<VerseNote>()
         readableDatabase.rawQuery(
-            "SELECT verse, note FROM notes WHERE book_id = ? AND chapter = ?",
+            "SELECT book_id, chapter, verse, end_verse, verses_csv, note, updated_at FROM notes WHERE book_id = ? AND chapter = ? ORDER BY verse ASC",
             arrayOf(bookId.toString(), chapter.toString())
         ).use { c ->
-            while (c.moveToNext()) map[c.getInt(0)] = c.getString(1)
+            while (c.moveToNext()) {
+                val v = c.getInt(2)
+                val endV = c.getInt(3).takeIf { it >= v } ?: v
+                list.add(
+                    VerseNote(
+                        bookId = c.getInt(0),
+                        chapter = c.getInt(1),
+                        verse = v,
+                        note = c.getString(5),
+                        updatedAt = c.getLong(6),
+                        endVerse = endV,
+                        versesCsv = c.getString(4).orEmpty()
+                    )
+                )
+            }
         }
-        return map
+        return list
+    }
+
+    fun getChapterNotes(bookId: Int, chapter: Int): Map<Int, String> {
+        return getChapterNoteObjects(bookId, chapter).associate { it.verse to it.note }
     }
 
     fun getAllNotes(): List<VerseNote> {
         val list = mutableListOf<VerseNote>()
         readableDatabase.rawQuery(
-            "SELECT book_id, chapter, verse, note, updated_at FROM notes ORDER BY updated_at DESC",
+            "SELECT book_id, chapter, verse, end_verse, verses_csv, note, updated_at FROM notes ORDER BY updated_at DESC",
             null
         ).use { c ->
             while (c.moveToNext()) {
-                list.add(VerseNote(c.getInt(0), c.getInt(1), c.getInt(2), c.getString(3), c.getLong(4)))
+                val v = c.getInt(2)
+                val endV = c.getInt(3).takeIf { it >= v } ?: v
+                list.add(
+                    VerseNote(
+                        bookId = c.getInt(0),
+                        chapter = c.getInt(1),
+                        verse = v,
+                        note = c.getString(5),
+                        updatedAt = c.getLong(6),
+                        endVerse = endV,
+                        versesCsv = c.getString(4).orEmpty()
+                    )
+                )
             }
         }
         return list

@@ -5,9 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,11 +38,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -86,11 +96,12 @@ import com.selah.bible.data.Testament
 import com.selah.bible.data.TextAlignmentChoice
 import com.selah.bible.data.Translation
 import com.selah.bible.data.UserSettings
+import com.selah.bible.data.VerseNote
 import com.selah.bible.data.VerseNumberStyle
 import com.selah.bible.ui.theme.LocalSelahPalette
 import com.selah.bible.ui.theme.SelahThemeCatalog
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ReaderScreen(
     bookId: Int,
@@ -99,7 +110,7 @@ fun ReaderScreen(
     verses: List<BibleVerse>,
     favoritesInChapter: Set<Int>,
     highlightsInChapter: Map<Int, String>,
-    notesInChapter: Map<Int, String>,
+    notesInChapter: List<VerseNote>,
     availableBookIds: Set<Int>,
     bookChapterCounts: Map<Int, Int>,
     availableChaptersForBook: (Int) -> Set<Int>,
@@ -108,10 +119,10 @@ fun ReaderScreen(
     isChapterCompletedInPlan: Boolean,
     onNavigateChapter: (bookId: Int, chapter: Int) -> Unit,
     onSelectTranslation: (String) -> Unit,
-    onToggleFavorite: (BibleVerse) -> Unit,
-    onSetHighlight: (BibleVerse, String?) -> Unit,
-    onSaveNote: (BibleVerse, String) -> Unit,
-    onCompareVerse: (BibleVerse) -> List<Pair<Translation, String>>,
+    onSetFavorites: (verses: List<BibleVerse>, favorite: Boolean) -> Unit,
+    onSetHighlights: (bookId: Int, chapter: Int, verses: List<Int>, colorKey: String?) -> Unit,
+    onSavePassageNote: (bookId: Int, chapter: Int, verses: List<Int>, note: String, replaceAnchorVerse: Int?) -> Unit,
+    onCompareVerses: (bookId: Int, chapter: Int, verses: List<Int>) -> List<Pair<Translation, List<BibleVerse>>>,
     onMarkChapterRead: (bookId: Int, chapter: Int) -> Unit,
     onUpdateSettings: ((UserSettings) -> UserSettings) -> Unit,
     onOpenImport: () -> Unit
@@ -126,9 +137,25 @@ fun ReaderScreen(
     var showBookPicker by remember { mutableStateOf(false) }
     var showTranslationPicker by remember { mutableStateOf(false) }
     var showQuickStyle by remember { mutableStateOf(false) }
-    var selectedVerse by remember { mutableStateOf<BibleVerse?>(null) }
-    var noteDialogVerse by remember { mutableStateOf<BibleVerse?>(null) }
-    var compareVerse by remember { mutableStateOf<BibleVerse?>(null) }
+    var selectedVerseNumbers by remember(bookId, chapter) { mutableStateOf<Set<Int>>(emptySet()) }
+    var lastTappedVerse by remember(bookId, chapter) { mutableStateOf<Int?>(null) }
+    var noteTargetVerses by remember { mutableStateOf<List<Int>?>(null) }
+    var noteEditExisting by remember { mutableStateOf<VerseNote?>(null) }
+    var compareTargetVerses by remember { mutableStateOf<List<Int>?>(null) }
+
+    val notesByStartVerse = remember(notesInChapter) { notesInChapter.associateBy { it.verse } }
+    val sortedSelectedNumbers = remember(selectedVerseNumbers) { selectedVerseNumbers.sorted() }
+    val selectedVerses = remember(sortedSelectedNumbers, verses) {
+        val byNum = verses.associateBy { it.verse }
+        sortedSelectedNumbers.mapNotNull { byNum[it] }
+    }
+
+    LaunchedEffect(settings.layoutMode) {
+        if (settings.layoutMode == ReadingLayoutMode.PARAGRAPH) {
+            selectedVerseNumbers = emptySet()
+            lastTappedVerse = null
+        }
+    }
 
     val listState = rememberLazyListState()
 
@@ -338,7 +365,7 @@ fun ReaderScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Tip: Switch to Verse-by-Verse mode in Aa to tap individual verses for favorites, highlights, and notes.",
+                            text = "Tip: Switch to Verse-by-Verse mode in Aa to select one or more verses for highlights, notes, and translation comparison.",
                             color = palette.textSecondary,
                             fontSize = 12.sp
                         )
@@ -347,9 +374,10 @@ fun ReaderScreen(
                     items(verses, key = { it.verse }) { v ->
                         val isFav = v.verse in favoritesInChapter
                         val hlKey = highlightsInChapter[v.verse]
-                        val note = notesInChapter[v.verse]
+                        val noteObj = notesByStartVerse[v.verse]
                         val hlBg = SelahThemeCatalog.highlightColor(hlKey, palette.isDark)
                         val isFocused = focusVerse == v.verse
+                        val isSelected = v.verse in selectedVerseNumbers
 
                         Column(
                             modifier = Modifier
@@ -358,20 +386,59 @@ fun ReaderScreen(
                                 .background(
                                     when {
                                         hlBg != Color.Transparent -> hlBg
-                                        isFocused -> palette.accent.copy(alpha = 0.12f)
+                                        isFocused && !isSelected -> palette.accent.copy(alpha = 0.12f)
                                         else -> Color.Transparent
                                     }
                                 )
-                                .clickable { selectedVerse = v }
+                                .then(
+                                    if (isSelected) {
+                                        Modifier
+                                            .background(palette.accent.copy(alpha = 0.16f))
+                                            .border(
+                                                width = 1.25.dp,
+                                                color = palette.accent.copy(alpha = 0.78f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        if (v.verse in selectedVerseNumbers) {
+                                            val next = selectedVerseNumbers - v.verse
+                                            selectedVerseNumbers = next
+                                            if (lastTappedVerse == v.verse) {
+                                                lastTappedVerse = next.maxOrNull()
+                                            }
+                                        } else {
+                                            selectedVerseNumbers = selectedVerseNumbers + v.verse
+                                            lastTappedVerse = v.verse
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (selectedVerseNumbers.isNotEmpty()) {
+                                            val anchor = lastTappedVerse ?: selectedVerseNumbers.minOrNull() ?: v.verse
+                                            val low = minOf(anchor, v.verse)
+                                            val high = maxOf(anchor, v.verse)
+                                            val rangeVerses = verses.map { it.verse }.filter { it in low..high }
+                                            selectedVerseNumbers = selectedVerseNumbers + rangeVerses
+                                            lastTappedVerse = v.verse
+                                        } else {
+                                            selectedVerseNumbers = setOf(v.verse)
+                                            lastTappedVerse = v.verse
+                                        }
+                                    }
+                                )
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                         ) {
                             val annotated = buildAnnotatedString {
                                 if (settings.verseNumberStyle != VerseNumberStyle.HIDDEN) {
                                     withStyle(
                                         SpanStyle(
-                                            color = verseNumColor,
+                                            color = if (isSelected) palette.accent else verseNumColor,
                                             fontSize = (settings.fontSizeSp * 0.68f).sp,
-                                            fontWeight = if (settings.verseNumberStyle == VerseNumberStyle.ACCENT) FontWeight.Bold else FontWeight.Medium,
+                                            fontWeight = if (isSelected || settings.verseNumberStyle == VerseNumberStyle.ACCENT) FontWeight.Bold else FontWeight.Medium,
                                             baselineShift = BaselineShift.Superscript
                                         )
                                     ) {
@@ -390,7 +457,7 @@ fun ReaderScreen(
                                 fontFamily = fontFamily
                             )
 
-                            if (isFav || note != null) {
+                            if (isFav || noteObj != null) {
                                 Row(
                                     modifier = Modifier.padding(top = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -408,11 +475,25 @@ fun ReaderScreen(
                                             Text("Favorited", color = palette.accent, fontSize = 11.sp)
                                         }
                                     }
-                                    if (note != null) {
+                                    if (noteObj != null) {
+                                        val noteVerses = noteObj.verseNumbers()
+                                        val notePrefix = if (noteVerses.size > 1) {
+                                            "Note (vv. ${BibleCanon.formatVerseNumbers(noteVerses)})"
+                                        } else {
+                                            "Note"
+                                        }
+                                        val preview = noteObj.note.take(44) + if (noteObj.note.length > 44) "…" else ""
                                         Text(
-                                            text = "Note: ${note.take(48)}${if (note.length > 48) "…" else ""}",
+                                            text = "$notePrefix: $preview",
                                             color = palette.textSecondary,
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .clickable {
+                                                    noteEditExisting = noteObj
+                                                    noteTargetVerses = noteVerses
+                                                }
+                                                .padding(vertical = 1.dp)
                                         )
                                     }
                                 }
@@ -450,6 +531,200 @@ fun ReaderScreen(
                             text = if (isChapterCompletedInPlan) "Chapter Completed ✓" else "Finish Chapter & Log Streak",
                             fontWeight = FontWeight.SemiBold
                         )
+                    }
+                }
+            }
+        }
+
+        // Non-blocking Floating Multi-Verse Action Dock
+        AnimatedVisibility(
+            visible = selectedVerses.isNotEmpty(),
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+        ) {
+            val selectionRef = BibleCanon.formatVerseSelection(bookId, chapter, sortedSelectedNumbers)
+            val allFav = selectedVerses.isNotEmpty() && selectedVerses.all { it.verse in favoritesInChapter }
+            val distinctHls = selectedVerses.map { highlightsInChapter[it.verse] }.distinct()
+            val sharedHl = if (distinctHls.size == 1) distinctHls.first() else null
+            val anyHighlighted = selectedVerses.any { highlightsInChapter[it.verse] != null }
+            val formattedBody = remember(selectedVerses) {
+                if (selectedVerses.size == 1) {
+                    "“${selectedVerses.first().text}”"
+                } else {
+                    selectedVerses.joinToString("\n") { "${it.verse} ${it.text}" }
+                }
+            }
+
+            Surface(
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f)),
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = selectionRef,
+                                    color = palette.accent,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (sortedSelectedNumbers.size > 1) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = palette.accent.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "${sortedSelectedNumbers.size} verses",
+                                            color = palette.accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = if (sortedSelectedNumbers.size == 1) {
+                                    "Tap more verses • Long-press to select a range"
+                                } else {
+                                    "Tap to add/remove • Long-press to extend range"
+                                },
+                                color = palette.textSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                selectedVerseNumbers = emptySet()
+                                lastTappedVerse = null
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear selection",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    // Highlight swatch row (applies to all selected verses at once)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Highlight", color = palette.textSecondary, fontSize = 11.sp)
+                        SelahThemeCatalog.highlightKeys.forEach { key ->
+                            val isChosen = sharedHl == key
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(SelahThemeCatalog.highlightSwatchColor(key))
+                                    .clickable {
+                                        onSetHighlights(
+                                            bookId,
+                                            chapter,
+                                            sortedSelectedNumbers,
+                                            if (isChosen) null else key
+                                        )
+                                        selectedVerseNumbers = emptySet()
+                                        lastTappedVerse = null
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isChosen) {
+                                    Text("✓", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        if (anyHighlighted) {
+                            TextButton(
+                                onClick = {
+                                    onSetHighlights(bookId, chapter, sortedSelectedNumbers, null)
+                                    selectedVerseNumbers = emptySet()
+                                    lastTappedVerse = null
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Clear", color = palette.textSecondary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+                    HorizontalDivider(color = palette.border)
+                    Spacer(Modifier.height(4.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        ActionTile(
+                            icon = if (allFav) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            label = if (allFav) "Unfavorite" else "Favorite"
+                        ) {
+                            onSetFavorites(selectedVerses, !allFav)
+                            if (selectedVerses.size > 1) {
+                                Toast.makeText(
+                                    context,
+                                    if (allFav) "Removed $selectionRef from favorites" else "Favorited $selectionRef",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            selectedVerseNumbers = emptySet()
+                            lastTappedVerse = null
+                        }
+                        ActionTile(icon = Icons.Outlined.EditNote, label = "Note") {
+                            val matchedNote = notesInChapter.firstOrNull { it.verseNumbers() == sortedSelectedNumbers }
+                                ?: notesInChapter.firstOrNull { it.verse == sortedSelectedNumbers.first() }
+                                ?: notesInChapter.firstOrNull { n -> sortedSelectedNumbers.all { n.coversVerse(it) } }
+                            noteEditExisting = matchedNote
+                            noteTargetVerses = sortedSelectedNumbers
+                            selectedVerseNumbers = emptySet()
+                            lastTappedVerse = null
+                        }
+                        ActionTile(icon = Icons.AutoMirrored.Outlined.CompareArrows, label = "Compare") {
+                            compareTargetVerses = sortedSelectedNumbers
+                            selectedVerseNumbers = emptySet()
+                            lastTappedVerse = null
+                        }
+                        ActionTile(icon = Icons.Outlined.ContentCopy, label = "Copy") {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText(selectionRef, "$formattedBody\n— $selectionRef"))
+                            Toast.makeText(context, "Copied $selectionRef", Toast.LENGTH_SHORT).show()
+                            selectedVerseNumbers = emptySet()
+                            lastTappedVerse = null
+                        }
+                        ActionTile(icon = Icons.Outlined.Share, label = "Share") {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "$formattedBody\n— $selectionRef (${activeTranslation?.code ?: "KJV"})"
+                                )
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share Scripture"))
+                            selectedVerseNumbers = emptySet()
+                            lastTappedVerse = null
+                        }
                     }
                 }
             }
@@ -742,112 +1017,16 @@ fun ReaderScreen(
         }
     }
 
-    // Verse Action Bottom Sheet
-    selectedVerse?.let { verse ->
-        val isFav = verse.verse in favoritesInChapter
-        val currentHl = highlightsInChapter[verse.verse]
-        val ref = BibleCanon.formatReference(verse.bookId, verse.chapter, verse.verse)
-
+    // Personal Note Sheet (supports single verse, contiguous ranges like 1-5, or arbitrary selections)
+    noteTargetVerses?.let { targetVerses ->
+        val existing = noteEditExisting
+        var text by remember(targetVerses, existing) { mutableStateOf(existing?.note.orEmpty()) }
+        val ref = BibleCanon.formatVerseSelection(bookId, chapter, targetVerses)
         ModalBottomSheet(
-            onDismissRequest = { selectedVerse = null },
-            containerColor = palette.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Text(ref, color = palette.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = verse.text,
-                    color = palette.textSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 3
-                )
-                Spacer(Modifier.height(14.dp))
-
-                // Highlight palette row
-                Text("Highlight", color = palette.textSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SelahThemeCatalog.highlightKeys.forEach { key ->
-                        val isChosen = currentHl == key
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(SelahThemeCatalog.highlightSwatchColor(key))
-                                .clickable {
-                                    onSetHighlight(verse, if (isChosen) null else key)
-                                    selectedVerse = null
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isChosen) {
-                                Text("✓", color = Color.Black, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    if (currentHl != null) {
-                        TextButton(onClick = {
-                            onSetHighlight(verse, null)
-                            selectedVerse = null
-                        }) {
-                            Text("Clear", color = palette.textSecondary)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = palette.border)
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    ActionTile(
-                        icon = if (isFav) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                        label = if (isFav) "Unfavorite" else "Favorite"
-                    ) {
-                        onToggleFavorite(verse)
-                        selectedVerse = null
-                    }
-                    ActionTile(icon = Icons.Outlined.EditNote, label = "Note") {
-                        noteDialogVerse = verse
-                        selectedVerse = null
-                    }
-                    ActionTile(icon = Icons.Outlined.CompareArrows, label = "Compare") {
-                        compareVerse = verse
-                        selectedVerse = null
-                    }
-                    ActionTile(icon = Icons.Outlined.ContentCopy, label = "Copy") {
-                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cb.setPrimaryClip(ClipData.newPlainText(ref, "“${verse.text}” — $ref"))
-                        Toast.makeText(context, "Copied $ref", Toast.LENGTH_SHORT).show()
-                        selectedVerse = null
-                    }
-                    ActionTile(icon = Icons.Outlined.Share, label = "Share") {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "“${verse.text}”\n— $ref (${activeTranslation?.code ?: "KJV"})")
-                        }
-                        context.startActivity(Intent.createChooser(send, "Share Verse"))
-                        selectedVerse = null
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-    }
-
-    // Personal Note Sheet
-    noteDialogVerse?.let { verse ->
-        var text by remember(verse) { mutableStateOf(notesInChapter[verse.verse].orEmpty()) }
-        val ref = BibleCanon.formatReference(verse.bookId, verse.chapter, verse.verse)
-        ModalBottomSheet(
-            onDismissRequest = { noteDialogVerse = null },
+            onDismissRequest = {
+                noteTargetVerses = null
+                noteEditExisting = null
+            },
             containerColor = palette.surface
         ) {
             Column(
@@ -856,32 +1035,72 @@ fun ReaderScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text("Note for $ref", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (targetVerses.size > 1) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${targetVerses.size} verses selected",
+                        color = palette.textSecondary,
+                        fontSize = 12.sp
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 110.dp),
+                        .heightIn(min = 120.dp),
                     placeholder = { Text("Write a reflection or study note (stored offline)…") }
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { noteDialogVerse = null }) {
-                        Text("Cancel", color = palette.textSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (existing != null) {
+                        TextButton(
+                            onClick = {
+                                onSavePassageNote(bookId, chapter, existing.verseNumbers(), "", existing.verse)
+                                noteTargetVerses = null
+                                noteEditExisting = null
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = Color(0xFFE07587),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Delete", color = Color(0xFFE07587))
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            onSaveNote(verse, text)
-                            noteDialogVerse = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent
-                        )
-                    ) {
-                        Text("Save Note")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                noteTargetVerses = null
+                                noteEditExisting = null
+                            }
+                        ) {
+                            Text("Cancel", color = palette.textSecondary)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onSavePassageNote(bookId, chapter, targetVerses, text, existing?.verse)
+                                noteTargetVerses = null
+                                noteEditExisting = null
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.onAccent
+                            )
+                        ) {
+                            Text("Save Note")
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -889,57 +1108,104 @@ fun ReaderScreen(
         }
     }
 
-    // Compare Translations Sheet (KJV vs NLT side-by-side)
-    compareVerse?.let { verse ->
-        val comparisons = remember(verse) { onCompareVerse(verse) }
-        val ref = BibleCanon.formatReference(verse.bookId, verse.chapter, verse.verse)
+    // Compare Translations Sheet (supports single verse or unlimited multi-verse ranges across all offline versions)
+    compareTargetVerses?.let { targetVerses ->
+        val comparisons = remember(bookId, chapter, targetVerses) {
+            onCompareVerses(bookId, chapter, targetVerses)
+        }
+        val ref = BibleCanon.formatVerseSelection(bookId, chapter, targetVerses)
+        val isMulti = targetVerses.size > 1
         ModalBottomSheet(
-            onDismissRequest = { compareVerse = null },
+            onDismissRequest = { compareTargetVerses = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = palette.surface
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 580.dp)
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text("Compare $ref", color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                comparisons.forEach { (tr, txt) ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.surfaceAlt,
-                        border = BorderStroke(1.dp, palette.border)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "${tr.code} • ${tr.name}",
-                                color = palette.accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = txt,
-                                color = palette.textPrimary,
-                                fontSize = 15.sp,
-                                lineHeight = 22.sp,
-                                fontFamily = fontFamily
-                            )
-                        }
-                    }
-                }
-                if (comparisons.size <= 1) {
-                    Spacer(Modifier.height(8.dp))
+                if (isMulti) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Import your NLT or KJV file in Settings to compare multiple translations side by side.",
+                        text = "${targetVerses.size} verses • ${comparisons.size} translation${if (comparisons.size == 1) "" else "s"}",
                         color = palette.textSecondary,
                         fontSize = 12.sp
                     )
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(12.dp))
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(comparisons, key = { it.first.id }) { (tr, matchedVerses) ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.surfaceAlt,
+                            border = BorderStroke(1.dp, palette.border)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${tr.code} • ${tr.name}",
+                                        color = palette.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (isMulti && matchedVerses.size < targetVerses.size) {
+                                        Text(
+                                            text = "${matchedVerses.size}/${targetVerses.size} verses",
+                                            color = palette.textSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                val passageText = buildAnnotatedString {
+                                    matchedVerses.forEachIndexed { idx, mv ->
+                                        if (idx > 0) append("\n")
+                                        if (isMulti) {
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = palette.accent,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    baselineShift = BaselineShift.Superscript
+                                                )
+                                            ) {
+                                                append("${mv.verse}\u00A0")
+                                            }
+                                        }
+                                        append(mv.text)
+                                    }
+                                }
+                                Text(
+                                    text = passageText,
+                                    color = palette.textPrimary,
+                                    fontSize = 15.sp,
+                                    lineHeight = 23.sp,
+                                    fontFamily = fontFamily
+                                )
+                            }
+                        }
+                    }
+                    if (comparisons.size <= 1) {
+                        item(key = "compare_tip") {
+                            Text(
+                                text = "Import additional translations (NLT, NIV, KJV, MEV, etc.) in Settings to compare passages side by side.",
+                                color = palette.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
             }
         }
     }
