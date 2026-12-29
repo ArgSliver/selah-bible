@@ -89,8 +89,13 @@ class ReminderReceiver : BroadcastReceiver() {
             nm.notify(ReminderScheduler.NOTIF_ID_DAILY_STREAK, notif)
         }
 
-        // 2. Optional Reading Challenge Notification (ONLY if user explicitly started a challenge!)
-        if (settings.notifyReadingChallenge && settings.hasStartedPlan) {
+        // 2. Optional Reading Challenge Notification (ONLY if user explicitly started an active, in-season challenge!)
+        val effectiveDate = com.selah.bible.data.SeasonalCalendar.effectiveDate(settings)
+        if (
+            settings.notifyReadingChallenge &&
+            settings.hasStartedPlan &&
+            ReadingPlanCatalog.isSeasonalPlanAvailable(settings.activePlanId, effectiveDate)
+        ) {
             val plan = ReadingPlanCatalog.getById(settings.activePlanId)
             val dayIndex = ((LocalDate.now().toEpochDay() - settings.planStartEpochDay).toInt() + 1)
                 .coerceIn(1, plan.totalDays)
@@ -165,7 +170,8 @@ class ReminderReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(ReminderScheduler.NOTIF_ID_DAILY_STREAK, notif)
             } else {
-                val plan = ReadingPlanCatalog.getById(settings.activePlanId)
+                val effectiveDate = com.selah.bible.data.SeasonalCalendar.effectiveDate(settings)
+                val plan = ReadingPlanCatalog.resolveActivePlan(settings.activePlanId, effectiveDate)
                 val dayIndex = ((LocalDate.now().toEpochDay() - settings.planStartEpochDay).toInt() + 1)
                     .coerceIn(1, plan.totalDays)
                 val todayDay = plan.days.getOrNull(dayIndex - 1) ?: plan.days.first()

@@ -57,6 +57,7 @@ import java.time.LocalDate
 @Composable
 fun PlansScreen(
     settings: UserSettings,
+    availablePlans: List<ReadingPlan>,
     activePlan: ReadingPlan,
     completedKeys: Set<String>,
     onStartPlan: (String) -> Unit,
@@ -68,10 +69,20 @@ fun PlansScreen(
 ) {
     val palette = LocalSelahPalette.current
     var showManageDialog by remember { mutableStateOf(false) }
-    var previewPlanId by remember(settings.activePlanId) { mutableStateOf(settings.activePlanId) }
+    var previewPlanId by remember(settings.activePlanId, availablePlans) {
+        mutableStateOf(
+            availablePlans.find { it.id == settings.activePlanId }?.id
+                ?: availablePlans.firstOrNull()?.id
+                ?: activePlan.id
+        )
+    }
 
     val isStarted = settings.hasStartedPlan
-    val displayPlan = if (isStarted) activePlan else ReadingPlanCatalog.getById(previewPlanId)
+    val displayPlan = if (isStarted) {
+        activePlan
+    } else {
+        availablePlans.find { it.id == previewPlanId } ?: availablePlans.firstOrNull() ?: activePlan
+    }
 
     val todayNumber = ((LocalDate.now().toEpochDay() - settings.planStartEpochDay).toInt() + 1)
         .coerceIn(1, activePlan.totalDays)
@@ -137,10 +148,10 @@ fun PlansScreen(
             }
         }
 
-        // Plan Selector Row
+        // Plan Selector Row (seasonally filtered so Christmas Devotional only shows in Dec 1–25)
         item(key = "plan_selector") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(ReadingPlanCatalog.plans, key = { it.id }) { plan ->
+                items(availablePlans, key = { it.id }) { plan ->
                     val selected = plan.id == displayPlan.id
                     Surface(
                         onClick = {

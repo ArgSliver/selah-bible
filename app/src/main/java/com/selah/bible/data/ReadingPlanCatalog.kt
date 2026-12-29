@@ -1,5 +1,7 @@
 package com.selah.bible.data
 
+import java.time.LocalDate
+
 /**
  * Deterministic, 100% offline Bible reading challenges.
  * Generates exact day-by-day chapter assignments covering all 1,189 chapters
@@ -21,6 +23,26 @@ object ReadingPlanCatalog {
     }
 
     fun getById(id: String): ReadingPlan = plans.find { it.id == id } ?: plans.first()
+
+    /**
+     * Seasonal plans (like the 25-Day Christmas Devotional) are only visible during their season
+     * (Dec 1 – Dec 25) and automatically hide once Christmas has passed (Dec 26 – Nov 30).
+     */
+    fun isSeasonalPlanAvailable(planId: String, effectiveDate: LocalDate): Boolean {
+        return when (planId) {
+            PLAN_ID_CHRISTMAS_ADVENT -> SeasonalCalendar.isAdventCountdownSeason(effectiveDate)
+            else -> true
+        }
+    }
+
+    fun visiblePlans(effectiveDate: LocalDate): List<ReadingPlan> {
+        return plans.filter { isSeasonalPlanAvailable(it.id, effectiveDate) }
+    }
+
+    fun resolveActivePlan(planId: String, effectiveDate: LocalDate): ReadingPlan {
+        val available = visiblePlans(effectiveDate)
+        return available.find { it.id == planId } ?: available.first()
+    }
 
     private fun chaptersInRange(bookIds: Iterable<Int>): List<ChapterAssignment> = buildList {
         for (bookId in bookIds) {

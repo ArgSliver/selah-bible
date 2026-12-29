@@ -539,15 +539,33 @@ class MainActivity : ComponentActivity() {
         val translations = db.getTranslations()
         val activeTranslation = translations.find { it.id == settings.activeTranslationId } ?: translations.firstOrNull()
         val activeTranslationCode = activeTranslation?.code ?: StarterKjvData.TRANSLATION_CODE
-        val activeHoliday = SeasonalCalendar.activeHoliday(settings)
+        val effectiveDate = SeasonalCalendar.effectiveDate(settings)
+        val activeHoliday = SeasonalCalendar.detectHoliday(effectiveDate)
         val votd = votdEngine.getTodayVotd(forceNew = false)
         val isVotdFav = db.isFavorite(votd.bookId, votd.chapter, votd.startVerse)
         val streak = db.getStreakStats()
-        val activePlan = ReadingPlanCatalog.getById(settings.activePlanId)
-        val completedPlanKeys = if (settings.hasStartedPlan) {
+        val availablePlans = ReadingPlanCatalog.visiblePlans(effectiveDate)
+        val activePlan = ReadingPlanCatalog.resolveActivePlan(settings.activePlanId, effectiveDate)
+        val isActivePlanInSeason = ReadingPlanCatalog.isSeasonalPlanAvailable(settings.activePlanId, effectiveDate)
+        val completedPlanKeys = if (settings.hasStartedPlan && isActivePlanInSeason) {
             db.getCompletedChaptersForPlan(activePlan.id)
         } else {
             emptySet()
+        }
+
+        // Automatically retire expired seasonal challenges (e.g. Christmas Devotional after Dec 25)
+        // without auto-starting Bible in a Year.
+        LaunchedEffect(effectiveDate, settings.activePlanId, settings.hasStartedPlan) {
+            if (!ReadingPlanCatalog.isSeasonalPlanAvailable(settings.activePlanId, effectiveDate)) {
+                settingsStore.update { cur ->
+                    cur.copy(
+                        activePlanId = "canonical_365",
+                        hasStartedPlan = false,
+                        notifyReadingChallenge = false
+                    )
+                }
+                ReminderScheduler.syncSchedule(this@MainActivity)
+            }
         }
 
         // Always keep the Home Screen VOTD widget locked in sync with the in-app VOTD
@@ -731,6 +749,7 @@ class MainActivity : ComponentActivity() {
 
                         NavTab.PLANS -> PlansScreen(
                             settings = settings,
+                            availablePlans = availablePlans,
                             activePlan = activePlan,
                             completedKeys = completedPlanKeys,
                             onStartPlan = { planId ->
@@ -919,7 +938,17 @@ class MainActivity : ComponentActivity() {
                     currentTab = NavTab.READER
                 },
                 onOpenChristmasChallenge = {
-                    settingsStore.update { it.copy(activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT) }
+                    settingsStore.update { cur ->
+                        val sim = if (SeasonalCalendar.isAdventCountdownSeason(effectiveDate)) {
+                            cur.debugSimulatedHoliday
+                        } else {
+                            SeasonalCalendar.SIM_ADVENT
+                        }
+                        cur.copy(
+                            debugSimulatedHoliday = sim,
+                            activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT
+                        )
+                    }
                     currentTab = NavTab.PLANS
                 },
                 onDismiss = { holidayModalTarget = null }
@@ -950,7 +979,17 @@ class MainActivity : ComponentActivity() {
                     WidgetUpdater.updateVotdWidgets(this@MainActivity, forceNew = false)
                 },
                 onOpenChristmasChallenge = {
-                    settingsStore.update { it.copy(activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT) }
+                    settingsStore.update { cur ->
+                        val sim = if (SeasonalCalendar.isAdventCountdownSeason(effectiveDate)) {
+                            cur.debugSimulatedHoliday
+                        } else {
+                            SeasonalCalendar.SIM_ADVENT
+                        }
+                        cur.copy(
+                            debugSimulatedHoliday = sim,
+                            activePlanId = ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT
+                        )
+                    }
                     currentTab = NavTab.PLANS
                 },
                 onOpenHomePreview = {

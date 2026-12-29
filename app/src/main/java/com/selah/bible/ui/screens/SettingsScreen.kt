@@ -1045,7 +1045,10 @@ fun SettingsScreen(
 
         // 4. Optional Daily Notifications (100% Offline, Battery-Friendly)
         item {
-            val activePlanTitle = ReadingPlanCatalog.getById(settings.activePlanId).title
+            val activePlanTitle = ReadingPlanCatalog.resolveActivePlan(
+                settings.activePlanId,
+                SeasonalCalendar.effectiveDate(settings)
+            ).title
             val anyNotifOn = settings.notifyDailyVerseStreak || (settings.notifyReadingChallenge && settings.hasStartedPlan)
             SelahCard(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -90,7 +90,35 @@ class ReadingPlanTest {
 
         assertTrue(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 1)))
         assertTrue(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 24)))
+        assertTrue(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 25)))
         assertFalse(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 11, 30)))
+        assertFalse(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 26)))
+        assertFalse(SeasonalCalendar.isAdventCountdownSeason(LocalDate.of(2026, 12, 28)))
+
+        // Christmas Devotional only appears in visiblePlans during Dec 1–25
+        val dec12Plans = ReadingPlanCatalog.visiblePlans(LocalDate.of(2026, 12, 12)).map { it.id }
+        assertTrue(ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT in dec12Plans)
+
+        val dec25Plans = ReadingPlanCatalog.visiblePlans(LocalDate.of(2026, 12, 25)).map { it.id }
+        assertTrue(ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT in dec25Plans)
+
+        val dec26Plans = ReadingPlanCatalog.visiblePlans(LocalDate.of(2026, 12, 26)).map { it.id }
+        assertFalse(ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT in dec26Plans)
+
+        val dec28Plans = ReadingPlanCatalog.visiblePlans(LocalDate.of(2026, 12, 28)).map { it.id }
+        assertFalse(ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT in dec28Plans)
+
+        val julyPlans = ReadingPlanCatalog.visiblePlans(LocalDate.of(2026, 7, 4)).map { it.id }
+        assertFalse(ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT in julyPlans)
+
+        // Off-season fallback retires christmas_advent_25 back to canonical_365
+        assertEquals(
+            "canonical_365",
+            ReadingPlanCatalog.resolveActivePlan(
+                ReadingPlanCatalog.PLAN_ID_CHRISTMAS_ADVENT,
+                LocalDate.of(2026, 12, 28)
+            ).id
+        )
     }
 
     @Test
